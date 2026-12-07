@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""
+mht — Agent-friendly CLI controller for MeetingHostTimer (macOS).
+Reads/writes ~/Library/Application Support/MeetingHostTimer/{state,sessions,command}.json.
+All outputs are deterministic JSON by default for easy agent parsing.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+BASE_DIR = Path.home() / "Library" / "Application Support" / "MeetingHostTimer"
+STATE_FILE = BASE_DIR / "state.json"
+SESSIONS_FILE = BASE_DIR / "sessions.json"
+COMMAND_FILE = BASE_DIR / "command.json"
+APP_BUNDLE = Path(__file__).resolve().parent.parent / "主持计时.app"
+if not APP_BUNDLE.exists():
+    APP_BUNDLE = Path(__file__).resolve().parent.parent / "MeetingHostTimer.app"
+
+
+def send_command(payload: dict, wait_sec: float = 0.55) -> dict:
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = COMMAND_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, COMMAND_FILE)
+    if wait_sec > 0:
+        time.sleep(wait_sec)
+    if STATE_FILE.exists():
+        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    return {"ok": True, "sent": payload, "note": "App may not be running yet; run `mht launch`."}
+
+
+def cmd_status(_args):
+    if not STATE_FILE.exists():
+        print(json.dumps({"running": False, "error": "state.json not found. Run `mht launch` first."}, ensure_ascii=False, indent=2))
+        sys.exit(1)
+    print(STATE_FILE.read_text(encoding="utf-8"))
+
+
+def cmd_sessions(_args):
+    if not SESSIONS_FILE.exists():
+        print(json.dumps({"sessions": [], "note": "sessions.json not initialized yet. Run `mht launch` first."}, ensure_ascii=False, indent=2))
+        return
+    data = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+    summary = [
+        {
+            "id": s.get("id"),
+            "name": s.get("name"),
+            "subtitle": s.get("subtitle"),
+            "itemCount": len(s.get("items", [])),
+            "rooms": sorted({i.get("roomName", "") for i in s.get("items", [])}),
+        }
+        for s in data
+    ]
+    print(json.dumps({"sessions": summary, "file": str(SESSIONS_FILE)}, ensure_ascii=False, indent=2))
+
+
+def cmd_load(args):
+    src = Path(args.file)
+    if not src.exists():
+        print(json.dumps({"ok": False, "error": f"File not found: {src}"}, ensure_ascii=False))
+        sys.exit(1)
+    new_obj = json.loads(src.read_text(encoding="utf-8"))
+    # Support single session object or list of sessions
+    incoming = new_obj if isinstance(new_obj, list) else [new_obj]
+    for s in incoming:
+        s.setdefault("id", str(uuid.uuid4()))
+        s.setdefault("subtitle", "Imported by agent")
+        for item in s.get("items", []):
+            item.setdefault("id", str(uuid.uuid4()))
+            item.setdefault("customEnterNote", "")
+            item.setdefault("customExitNote", "")
+            for p in item.get("phases", []):
+                p.setdefault("id", str(uuid.uuid4()))
+                p.setdefault("warningLeadSeconds", 60)
+                p.setdefault("customNextHint", "")
+
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
+    existing = json.loads(SESSIONS_FILE.read_text(encoding="utf-8")) if SESSIONS_FILE.exists() else []
+    if args.replace:
+        merged = incoming
+    else:
+        by_name = {s["name"]: idx for idx, s in enumerate(existing)}
+        merged = list(existing)
+        for s in incoming:
+            if s["name"] in by_name:
+                merged[by_name[s["name"]]] = s
+            else:
+                merged.append(s)
+
+    SESSIONS_FILE.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    state = send_command({"action": "reload"})
+    if args.activate and incoming:
+        state = send_command({"action": "switch", "sessionName": incoming[0]["name"]})
+    print(json.dumps({"ok": True, "loaded": [s["name"] for s in incoming], "state": state}, ensure_ascii=False, indent=2))
+
+
+def cmd_schema(_args):
+    schema = {
+        "description": "MeetingHostTimer Session JSON schema (pass to `mht load <file.json> --activate`)",
+        "example": {
+            "name": "自定义场次",
+            "subtitle": "09:00-10:00 · 双会场",
+            "items": [
+                {
+                    "roomName": "A会议室",
+                    "roomShortName": "A",
+                    "roomColorHex": "#2563EB",
+                    "title": "议题 1 业务定位",
+                    "plannedStartMinutes": 550,
+                    "customEnterNote": "",
+                    "customExitNote": "",
+                    "phases": [
+                        {"kind": "汇报", "label": "汇报", "durationSeconds": 180, "warningLeadSeconds": 45, "customNextHint": ""},
+                        {"kind": "点评", "label": "点评", "durationSeconds": 300, "warningLeadSeconds": 60, "customNextHint": ""},
+                        {"kind": "弹性", "label": "弹性/转场", "durationSeconds": 120, "warningLeadSeconds": 30, "customNextHint": ""},
+                    ],
+                }
+            ],
+        },
+        "phaseKinds": ["讨论", "进场", "汇报", "点评", "离场", "弹性", "单段", "自定义"],
+        "urlScheme": "mht://<action>?param=value (actions: sync, start, play, pause, toggle, next, prev, add, cascade, mute, stealth, dock, copy_script, switch, reload, hud, editor, theme)",
+        "files": {
+            "state": str(STATE_FILE),
+            "sessions": str(SESSIONS_FILE),
+            "command": str(COMMAND_FILE),
+        },
+    }
+    print(json.dumps(schema, ensure_ascii=False, indent=2))
+
+
+def cmd_launch(_args):
+    if not APP_BUNDLE.exists():
+        print(json.dumps({"ok": False, "error": f"App bundle not found at {APP_BUNDLE}"}, ensure_ascii=False))
+        sys.exit(1)
+    subprocess.run(["open", str(APP_BUNDLE)], check=True)
+    time.sleep(1.0)
+    cmd_status(_args)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="mht", description="Agent-friendly CLI for MeetingHostTimer")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("launch", help="Launch MeetingHostTimer.app").set_defaults(func=cmd_launch)
+    sub.add_parser("status", help="Print live timer state JSON").set_defaults(func=cmd_status)
+    sub.add_parser("sessions", help="List available meeting sessions").set_defaults(func=cmd_sessions)
+    sub.add_parser("schema", help="Print JSON schema & URL scheme for agents").set_defaults(func=cmd_schema)
+
+    p_load = sub.add_parser("load", help="Import/update session JSON and hot-reload app")
+    p_load.add_argument("file", help="Path to session JSON file")
+    p_load.add_argument("--activate", action="store_true", help="Switch to the loaded session immediately")
+    p_load.add_argument("--replace", action="store_true", help="Replace all sessions instead of merging by name")
+    p_load.set_defaults(func=cmd_load)
+
+    sub.add_parser("sync", help="Sync timer to current system clock").set_defaults(
+        func=lambda _a: print(json.dumps(send_command({"action": "sync"}), ensure_ascii=False, indent=2))
+    )
+
+    p_start = sub.add_parser("start", help="Start from a 1-based item index (default 1)")
+    p_start.add_argument("item", type=int, nargs="?", default=1)
+    p_start.add_argument("--speed", type=int, choices=[1, 5, 10], default=1)
+    p_start.add_argument("--live", action="store_true", help="Run as live mode instead of rehearsal")
+    p_start.set_defaults(
+        func=lambda a: print(json.dumps(send_command({"action": "start", "itemIndex": a.item, "speed": a.speed, "rehearsal": not a.live}), ensure_ascii=False, indent=2))
+    )
+
+    sub.add_parser("play", help="Resume timer").set_defaults(func=lambda _a: print(json.dumps(send_command({"action": "play"}), ensure_ascii=False, indent=2)))
+    sub.add_parser("pause", help="Pause timer").set_defaults(func=lambda _a: print(json.dumps(send_command({"action": "pause"}), ensure_ascii=False, indent=2)))
+    sub.add_parser("next", help="Advance to next sub-phase / slot").set_defaults(func=lambda _a: print(json.dumps(send_command({"action": "next"}), ensure_ascii=False, indent=2)))
+    sub.add_parser("prev", help="Go back to previous sub-phase / slot").set_defaults(func=lambda _a: print(json.dumps(send_command({"action": "prev"}), ensure_ascii=False, indent=2)))
+
+    p_add = sub.add_parser("add", help="Add seconds to current phase (default 60)")
+    p_add.add_argument("seconds", type=int, nargs="?", default=60)
+    p_add.set_defaults(func=lambda a: print(json.dumps(send_command({"action": "add", "seconds": a.seconds}), ensure_ascii=False, indent=2)))
+
+    p_switch = sub.add_parser("switch", help="Switch active session by name substring")
+    p_switch.add_argument("name")
+    p_switch.set_defaults(func=lambda a: print(json.dumps(send_command({"action": "switch", "sessionName": a.name}), ensure_ascii=False, indent=2)))
+
+    p_cascade = sub.add_parser("cascade", help="Toggle or set cascade delay mode (on/off)")
+    p_cascade.add_argument("state", choices=["on", "off"])
+    p_cascade.set_defaults(func=lambda a: print(json.dumps(send_command({"action": "cascade", "enabled": a.state == "on"}), ensure_ascii=False, indent=2)))
+
+    p_hud = sub.add_parser("hud", help="Control floating HUD (show/hide/compact/expanded)")
+    p_hud.add_argument("mode", choices=["show", "hide", "compact", "expanded"])
+    p_hud.set_defaults(func=lambda a: print(json.dumps(send_command({"action": "hud", "mode": a.mode}), ensure_ascii=False, indent=2)))
+
+    sub.add_parser("editor", help="Open agenda editor window").set_defaults(
+        func=lambda _a: print(json.dumps(send_command({"action": "editor"}), ensure_ascii=False, indent=2))
+    )
+
+    p_theme = sub.add_parser("theme", help="Adjust frosted glass theme, opacity, windowOpacity, and tint color")
+    p_theme.add_argument("theme", choices=["light", "ocean", "warm", "dark"], nargs="?")
+    p_theme.add_argument("--opacity", type=float, help="Glass tint opacity 0.10-0.90")
+    p_theme.add_argument("--window-opacity", dest="windowOpacity", type=float, help="Window opacity 0.15-1.00")
+    p_theme.add_argument("--tint", type=str, help="Hex color like #3B82F6 or 'none'")
+    p_theme.set_defaults(
+        func=lambda a: print(json.dumps(send_command({k: v for k, v in {"action": "theme", "theme": a.theme, "opacity": a.opacity, "windowOpacity": a.windowOpacity, "tint": a.tint}.items() if v is not None}), ensure_ascii=False, indent=2))
+    )
+
+    p_stealth = sub.add_parser("stealth", help="Hide HUD from screen recording / sharing (on/off)")
+    p_stealth.add_argument("state", choices=["on", "off"])
+    p_stealth.set_defaults(func=lambda a: print(json.dumps(send_command({"action": "stealth", "enabled": a.state == "on"}), ensure_ascii=False, indent=2)))
+
+    p_dock = sub.add_parser("dock", help="Dock HUD to top left / center / right")
+    p_dock.add_argument("position", choices=["left", "center", "right"])
+    p_dock.set_defaults(func=lambda a: print(json.dumps(send_command({"action": "dock", "dock": a.position}), ensure_ascii=False, indent=2)))
+
+    p_copy = sub.add_parser("copy", help="Copy host script to clipboard (contextual/enter/review/exit/roster)")
+    p_copy.add_argument("kind", choices=["contextual", "enter", "review", "exit", "roster"], nargs="?", default="contextual")
+    p_copy.set_defaults(func=lambda a: print(json.dumps(send_command({"action": "copy_script", "scriptKind": a.kind}), ensure_ascii=False, indent=2)))
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
