@@ -8,6 +8,12 @@ final class EditorViewModel: ObservableObject {
     @Published var startTimeInput: String = ""
     @Published var importError: String?
     @Published var showMarkdownImportSheet: Bool = false
+    @Published var isSidebarVisible: Bool = false
+    @Published var scriptDrafts: [String: String] = [:]
+    @Published var noteDrafts: [UUID: String] = [:]
+    @Published var recentlySyncedKey: String? = nil
+    @Published var renamingMeetingName: String? = nil
+    @Published var renameMeetingInput: String = ""
     let markdownImportVM = MarkdownImportViewModel()
 }
 
@@ -32,19 +38,24 @@ struct EditorView: View {
 
     var body: some View {
         HSplitView {
-            sessionSidebar
-                .frame(minWidth: 225, maxWidth: 260)
+            if vm.isSidebarVisible {
+                sessionSidebar
+                    .frame(minWidth: 215, idealWidth: 235, maxWidth: 260)
+            }
 
             agendaListPane
-                .frame(minWidth: 360, maxWidth: 480)
+                .frame(minWidth: 340, maxWidth: 480)
 
             itemInspectorPane
-                .frame(minWidth: 340, maxWidth: .infinity)
+                .frame(minWidth: 380, maxWidth: .infinity)
         }
-        .frame(minWidth: 960, minHeight: 640)
+        .frame(minWidth: vm.isSidebarVisible ? 960 : 740, minHeight: 620)
         .onAppear {
             if vm.selectedSessionID == nil {
                 vm.selectedSessionID = engine.activeSessionID
+            }
+            if vm.selectedItemID == nil {
+                vm.selectedItemID = engine.activeHostScriptItemID
             }
             syncSelection()
         }
@@ -53,6 +64,31 @@ struct EditorView: View {
         }
         .onChange(of: vm.selectedItemID) { _ in
             loadStartTimeInput()
+        }
+        .onChange(of: engine.activeSessionID) { newSID in
+            vm.selectedSessionID = newSID
+            if let itemID = engine.activeHostScriptItemID {
+                vm.selectedItemID = itemID
+            }
+        }
+        .onChange(of: engine.currentSlotIndex) { _ in
+            if vm.selectedSessionID == engine.activeSessionID,
+               let itemID = engine.activeHostScriptItemID {
+                vm.selectedItemID = itemID
+            }
+        }
+        .onChange(of: engine.lastHUDEditTick) { _ in
+            vm.selectedSessionID = engine.activeHostScriptSessionID
+            if let itemID = engine.activeHostScriptItemID {
+                vm.selectedItemID = itemID
+                // Clear local drafts for the item that was just confirmed from the HUD
+                vm.noteDrafts.removeValue(forKey: itemID)
+                let prefixItem = "item-\(itemID.uuidString)"
+                let prefixPhase = "phase-\(itemID.uuidString)-"
+                for key in Array(vm.scriptDrafts.keys) where key == prefixItem || key.hasPrefix(prefixPhase) {
+                    vm.scriptDrafts.removeValue(forKey: key)
+                }
+            }
         }
         .sheet(isPresented: $vm.showMarkdownImportSheet) {
             MarkdownImportSheet(
@@ -74,49 +110,124 @@ struct EditorView: View {
         } message: {
             Text(vm.importError ?? "")
         }
+        .alert(
+            engine.t("重命名会议", "Rename Meeting"),
+            isPresented: Binding(get: { vm.renamingMeetingName != nil }, set: { if !$0 { vm.renamingMeetingName = nil } })
+        ) {
+            TextField(engine.t("会议名称", "Meeting Name"), text: $vm.renameMeetingInput)
+            Button(engine.t("确定", "OK")) {
+                if let oldName = vm.renamingMeetingName {
+                    engine.renameMeeting(from: oldName, to: vm.renameMeetingInput)
+                }
+                vm.renamingMeetingName = nil
+            }
+            Button(engine.t("取消", "Cancel"), role: .cancel) {
+                vm.renamingMeetingName = nil
+            }
+        }
     }
 
-    // MARK: - Left Sidebar: Sessions
+    // MARK: - Left Sidebar: Meetings -> Sessions
 
     private var sessionSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(engine.t("会议场次", "Sessions"))
+            HStack(spacing: 6) {
+                Text(engine.t("会议与场次", "Meetings"))
                     .font(.headline)
                 Spacer()
                 Button(action: {
-                    let s = engine.addNewSession()
+                    let s = engine.addNewMeeting()
                     vm.selectedSessionID = s.id
                 }) {
-                    Image(systemName: "plus")
+                    Label(engine.t("新会议", "New"), systemImage: "folder.badge.plus")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .fixedSize()
+                .help(engine.t("开启一个全新的会议", "Create a new meeting"))
+
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        vm.isSidebarVisible = false
+                    }
+                }) {
+                    Image(systemName: "sidebar.left")
                 }
                 .buttonStyle(.borderless)
-                .help(engine.t("新建自定义场次", "New Session"))
+                .help(engine.t("收起会议侧边栏", "Hide Meetings Sidebar"))
             }
-            .padding(12)
+            .padding(10)
 
             Divider()
 
             List(selection: $vm.selectedSessionID) {
-                ForEach(engine.sessions) { session in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
-                            if session.id == engine.activeSessionID {
-                                Circle()
-                                    .fill(Color.accentColor)
-                                    .frame(width: 7, height: 7)
+                ForEach(engine.meetingNames, id: \.self) { mName in
+                    Section {
+                        ForEach(engine.sessions(inMeeting: mName)) { session in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    if session.id == engine.activeSessionID {
+                                        Circle()
+                                            .fill(Color.accentColor)
+                                            .frame(width: 7, height: 7)
+                                    }
+                                    Text(session.name)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                Text(engine.t("\(session.items.count) 环节 · \(session.subtitle)", "\(session.items.count) items · \(session.subtitle)"))
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
                             }
-                            Text(session.name)
-                                .font(.system(size: 13, weight: .semibold))
-                                .lineLimit(1)
+                            .padding(.vertical, 3)
+                            .tag(session.id)
                         }
-                        Text(engine.t("\(session.items.count) 环节 · \(session.subtitle)", "\(session.items.count) items · \(session.subtitle)"))
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
+                    } header: {
+                        HStack(spacing: 4) {
+                            Text(mName)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                            Spacer()
+                            Button(action: {
+                                let s = engine.addNewSession(toMeeting: mName)
+                                vm.selectedSessionID = s.id
+                            }) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .buttonStyle(.plain)
+                            .help(engine.t("在「\(mName)」下新增场次", "Add session to \(mName)"))
+
+                            Menu {
+                                Button(engine.t("重命名会议…", "Rename Meeting…")) {
+                                    vm.renameMeetingInput = mName
+                                    vm.renamingMeetingName = mName
+                                }
+                                Button(engine.t("新增场次", "Add Session")) {
+                                    let s = engine.addNewSession(toMeeting: mName)
+                                    vm.selectedSessionID = s.id
+                                }
+                                if engine.meetingNames.count > 1 {
+                                    Divider()
+                                    Button(engine.t("删除整个会议", "Delete Meeting"), role: .destructive) {
+                                        engine.deleteMeeting(named: mName)
+                                        if !engine.sessions.contains(where: { $0.id == vm.selectedSessionID }) {
+                                            vm.selectedSessionID = engine.sessions.first?.id
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .frame(width: 16)
+                        }
                     }
-                    .padding(.vertical, 4)
-                    .tag(session.id)
                 }
             }
             .listStyle(.inset)
@@ -175,10 +286,11 @@ struct EditorView: View {
                         }
                         .controlSize(.small)
 
-                        Button(engine.t("JSON导入", "Load JSON")) {
+                        Button(engine.t("JSON导入", "Import")) {
                             importSessionFromFile()
                         }
                         .controlSize(.small)
+                        .fixedSize()
 
                         Spacer()
 
@@ -224,28 +336,140 @@ struct EditorView: View {
     private var agendaListPane: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let sIdx = currentSessionIndex {
+                let currentMeetingName = engine.sessions[sIdx].resolvedMeetingName
+                let sessionsInMeeting = engine.sessions(inMeeting: currentMeetingName)
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
+                    // Breadcrumb bar: [Sidebar] [Meeting ▾] / [Session ▾]
+                    HStack(spacing: 5) {
+                        Button(action: {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                vm.isSidebarVisible.toggle()
+                            }
+                        }) {
+                            Image(systemName: "sidebar.left")
+                                .font(.system(size: 12))
+                                .foregroundColor(vm.isSidebarVisible ? .accentColor : .secondary)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help(engine.t(
+                            vm.isSidebarVisible ? "收起左侧会议栏" : "展开左侧会议栏（导入/导出/语言）",
+                            vm.isSidebarVisible ? "Hide Meetings Sidebar" : "Show Meetings Sidebar (Import/Export/Language)"
+                        ))
+
+                        // Level 1: Meeting selector
+                        Menu {
+                            ForEach(engine.meetingNames, id: \.self) { mName in
+                                Button {
+                                    if let first = engine.sessions(inMeeting: mName).first {
+                                        vm.selectedSessionID = first.id
+                                    }
+                                } label: {
+                                    let prefix = (mName == currentMeetingName) ? "✓ " : ""
+                                    let count = engine.sessions(inMeeting: mName).count
+                                    Text("\(prefix)\(mName)（\(count) 场）")
+                                }
+                            }
+                            Divider()
+                            Button {
+                                let s = engine.addNewMeeting()
+                                vm.selectedSessionID = s.id
+                            } label: {
+                                Label(engine.t("新建会议", "New Meeting"), systemImage: "folder.badge.plus")
+                            }
+                            Button {
+                                vm.renameMeetingInput = currentMeetingName
+                                vm.renamingMeetingName = currentMeetingName
+                            } label: {
+                                Label(engine.t("重命名当前会议…", "Rename Current Meeting…"), systemImage: "pencil")
+                            }
+                            Button {
+                                vm.showMarkdownImportSheet = true
+                            } label: {
+                                Label(engine.t("Markdown / 剪贴板导入…", "Import Markdown…"), systemImage: "doc.text.magnifyingglass")
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 10.5))
+                                Text(currentMeetingName)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help(engine.t("切换会议或新建会议", "Switch or Create Meeting"))
+
+                        Text("/")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary.opacity(0.6))
+
+                        // Level 2: Session selector within current meeting
+                        Menu {
+                            ForEach(sessionsInMeeting) { session in
+                                Button {
+                                    vm.selectedSessionID = session.id
+                                } label: {
+                                    let isHUD = session.id == engine.activeSessionID
+                                    let isSelected = session.id == vm.selectedSessionID
+                                    let prefix = isSelected ? "✓ " : (isHUD ? "● " : "")
+                                    let suffix = isHUD ? engine.t("（悬浮窗中）", " (Active)") : ""
+                                    Text("\(prefix)\(session.name)\(suffix)")
+                                }
+                            }
+                            Divider()
+                            Button {
+                                let s = engine.addNewSession(toMeeting: currentMeetingName)
+                                vm.selectedSessionID = s.id
+                            } label: {
+                                Label(engine.t("在本会议下新增场次", "Add Session to This Meeting"), systemImage: "plus")
+                            }
+                            Button {
+                                engine.selectSession(engine.sessions[sIdx].id)
+                                onShowHUD()
+                            } label: {
+                                Label(engine.t("切换到悬浮窗使用此场次", "Use This Session in HUD"), systemImage: "macwindow.on.rectangle")
+                            }
+                        } label: {
+                            Text(engine.t("切换场次 (\(sessionsInMeeting.count))", "Sessions (\(sessionsInMeeting.count))"))
+                                .font(.system(size: 11.5))
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help(engine.t("在当前会议下切换或新增场次", "Switch or Add Session in Current Meeting"))
+
+                        Spacer(minLength: 4)
+                    }
+
+                    HStack(spacing: 6) {
                         TextField(engine.t("场次名称", "Session Name"), text: sessionNameBinding(sIdx))
                             .textFieldStyle(.plain)
-                            .font(.system(size: 16, weight: .bold))
-                        Spacer()
+                            .font(.system(size: 15.5, weight: .bold))
+
+                        Spacer(minLength: 4)
+
                         Button(action: { addItem(to: sIdx) }) {
                             Label(engine.t("新增环节", "Add Item"), systemImage: "plus")
                         }
                         .controlSize(.small)
+                        .fixedSize()
                     }
                     TextField(engine.t("副标题说明", "Subtitle"), text: sessionSubtitleBinding(sIdx))
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
 
-                    // Optional guests / speakers roster editor
+                    // Optional participants roster editor
                     HStack(spacing: 6) {
-                        Text(engine.t("嘉宾名单:", "Guests:"))
+                        Text(engine.t("参与人:", "Participants:"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(.secondary)
-                        TextField(engine.t("可选：嘉宾A、嘉宾B、嘉宾C…（用顿号或逗号分隔）", "Optional: Guest A, Guest B, Guest C…"), text: sessionReviewersBinding(sIdx))
+                            .fixedSize()
+                        TextField(engine.t("可选：参与人A、参与人B…（用顿号或逗号分隔）", "Optional: Participant A, Participant B…"), text: sessionReviewersBinding(sIdx))
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11))
                     }
@@ -263,10 +487,14 @@ struct EditorView: View {
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     vm.selectedItemID = item.id
+                                    engine.previewInHUD(sessionID: engine.sessions[sIdx].id, itemID: item.id)
                                 }
 
                             if index + 1 < items.count {
-                                transitionDivider(from: item, to: items[index + 1])
+                                let nextItem = items[index + 1]
+                                if item.roomName != nextItem.roomName || nextItem.plannedStartSeconds > item.plannedHardEndSeconds {
+                                    transitionDivider(from: item, to: nextItem)
+                                }
                             }
                         }
                     }
@@ -276,19 +504,21 @@ struct EditorView: View {
                 Divider()
 
                 // Global playback & sound preview bar
-                HStack(spacing: 8) {
-                    Toggle(engine.t("到达0秒自动进入下一段", "Auto-advance at 0:00"), isOn: $engine.autoAdvance)
+                HStack(spacing: 6) {
+                    Toggle(engine.t("0秒自动切段", "Auto-next"), isOn: $engine.autoAdvance)
                         .font(.system(size: 11))
+                        .fixedSize()
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     Text(engine.t("试听:", "Sound:"))
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
-                    Button(engine.t("预警", "Warn")) { SoundManager.shared.play(.warning) }.controlSize(.mini)
-                    Button(engine.t("切段", "Stage")) { SoundManager.shared.play(.phaseChange) }.controlSize(.mini)
-                    Button(engine.t("换场", "Switch")) { SoundManager.shared.play(.roomSwitch) }.controlSize(.mini)
-                    Button(engine.t("超时", "Overtime")) { SoundManager.shared.play(.overtime) }.controlSize(.mini)
+                        .fixedSize()
+                    Button(engine.t("预警", "Warn")) { SoundManager.shared.play(.warning) }.controlSize(.mini).fixedSize()
+                    Button(engine.t("切段", "Stage")) { SoundManager.shared.play(.phaseChange) }.controlSize(.mini).fixedSize()
+                    Button(engine.t("换场", "Switch")) { SoundManager.shared.play(.roomSwitch) }.controlSize(.mini).fixedSize()
+                    Button(engine.t("超时", "Overtime")) { SoundManager.shared.play(.overtime) }.controlSize(.mini).fixedSize()
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -392,9 +622,26 @@ struct EditorView: View {
                 let currentItem = engine.sessions[sIdx].items[iIdx]
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Text(engine.t("定制环节 #\(iIdx + 1)", "Edit Item #\(iIdx + 1)"))
                                 .font(.headline)
+                                .fixedSize()
+
+                            if engine.isPreviewingOtherItem {
+                                Button(action: {
+                                    engine.clearHUDPreview()
+                                    vm.selectedSessionID = engine.activeSessionID
+                                    if let liveID = engine.liveRunningItemID {
+                                        vm.selectedItemID = liveID
+                                    }
+                                }) {
+                                    Label(engine.t("返回当前计时", "Back to Live"), systemImage: "arrow.uturn.backward")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .fixedSize()
+                            }
+
                             Spacer()
                             Button(action: { moveItem(sessionIndex: sIdx, from: iIdx, delta: -1) }) {
                                 Image(systemName: "arrow.up")
@@ -416,74 +663,87 @@ struct EditorView: View {
                             .controlSize(.small)
                         }
 
-                        // Basic Info
-                        GroupBox(engine.t("基本信息与会议室", "Basic Info & Room")) {
+                        // Basic Info (primary fields upfront; room badge/color tucked in DisclosureGroup)
+                        GroupBox(engine.t("基本信息", "Basic Info")) {
                             VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text(engine.t("快速选室:", "Presets:"))
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.secondary)
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 6) {
-                                            ForEach(RoomPreset.defaults) { preset in
-                                                let displayRoom = engine.language == .en ? preset.id.replacingOccurrences(of: "_", with: " ").capitalized : preset.name
-                                                Button(displayRoom) {
-                                                    var session = engine.sessions[sIdx]
-                                                    session.items[iIdx].roomName = displayRoom
-                                                    session.items[iIdx].roomShortName = engine.language == .en ? String(displayRoom.prefix(1)) : preset.shortName
-                                                    session.items[iIdx].roomColorHex = preset.colorHex
-                                                    engine.updateSession(session)
-                                                }
-                                                .buttonStyle(.bordered)
-                                                .controlSize(.mini)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(engine.t("会议室名", "Room")).font(.caption).foregroundColor(.secondary)
-                                        TextField(engine.t("例如：主会场", "e.g., Main"), text: itemBinding(sIdx, iIdx, \.roomName))
-                                            .textFieldStyle(.roundedBorder)
-                                    }
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(engine.t("菜单栏简称", "Badge")).font(.caption).foregroundColor(.secondary)
-                                        TextField(engine.t("主", "M"), text: itemBinding(sIdx, iIdx, \.roomShortName))
-                                            .textFieldStyle(.roundedBorder)
-                                            .frame(width: 64)
-                                    }
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(engine.t("色标 Hex", "Color Hex")).font(.caption).foregroundColor(.secondary)
-                                        HStack(spacing: 6) {
-                                            Circle()
-                                                .fill(Color(hex: currentItem.roomColorHex))
-                                                .frame(width: 14, height: 14)
-                                            TextField("#2563EB", text: itemBinding(sIdx, iIdx, \.roomColorHex))
-                                                .textFieldStyle(.roundedBorder)
-                                                .frame(width: 82)
-                                        }
-                                    }
-                                }
-
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(engine.t("环节题目", "Topic Title")).font(.caption).foregroundColor(.secondary)
                                     TextField(engine.t("例如：核心方案演示", "e.g., Solution Demo"), text: itemBinding(sIdx, iIdx, \.title))
                                         .textFieldStyle(.roundedBorder)
                                 }
 
-                                HStack(spacing: 10) {
-                                    Text(engine.t("计划开始时间 (HH:MM):", "Start Time (HH:MM):"))
-                                        .font(.system(size: 12))
-                                    TextField("09:30", text: $vm.startTimeInput)
-                                        .textFieldStyle(.roundedBorder)
-                                        .frame(width: 72)
-                                        .onSubmit { applyStartTime(sIdx, iIdx) }
-                                    Button(engine.t("应用", "Apply")) { applyStartTime(sIdx, iIdx) }
-                                        .controlSize(.small)
-                                    Button("-5m") { shiftItemStart(sIdx, iIdx, deltaMinutes: -5) }.controlSize(.small)
-                                    Button("+5m") { shiftItemStart(sIdx, iIdx, deltaMinutes: 5) }.controlSize(.small)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(engine.t("开始时间 (HH:MM)", "Start Time (HH:MM)")).font(.caption).foregroundColor(.secondary)
+                                    HStack(spacing: 6) {
+                                        TextField("09:30", text: $vm.startTimeInput)
+                                            .textFieldStyle(.roundedBorder)
+                                            .frame(width: 76)
+                                            .onSubmit { applyStartTime(sIdx, iIdx) }
+                                        Button(engine.t("应用", "Apply")) { applyStartTime(sIdx, iIdx) }
+                                            .controlSize(.small)
+                                            .fixedSize()
+                                        Button("-5m") { shiftItemStart(sIdx, iIdx, deltaMinutes: -5) }
+                                            .controlSize(.small)
+                                            .fixedSize()
+                                        Button("+5m") { shiftItemStart(sIdx, iIdx, deltaMinutes: 5) }
+                                            .controlSize(.small)
+                                            .fixedSize()
+                                        Spacer(minLength: 0)
+                                    }
                                 }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(engine.t("会场", "Room")).font(.caption).foregroundColor(.secondary)
+                                    TextField(engine.t("主会场", "Main"), text: itemBinding(sIdx, iIdx, \.roomName))
+                                        .textFieldStyle(.roundedBorder)
+                                }
+
+                                DisclosureGroup(engine.t("会场快捷预设 / 色标设置（可选）", "Room Presets & Color (optional)")) {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        HStack {
+                                            Text(engine.t("快速选室:", "Presets:"))
+                                                .font(.system(size: 11.5))
+                                                .foregroundColor(.secondary)
+                                            ScrollView(.horizontal, showsIndicators: false) {
+                                                HStack(spacing: 6) {
+                                                    ForEach(RoomPreset.defaults) { preset in
+                                                        let displayRoom = engine.language == .en ? preset.id.replacingOccurrences(of: "_", with: " ").capitalized : preset.name
+                                                        Button(displayRoom) {
+                                                            var session = engine.sessions[sIdx]
+                                                            session.items[iIdx].roomName = displayRoom
+                                                            session.items[iIdx].roomShortName = engine.language == .en ? String(displayRoom.prefix(1)) : preset.shortName
+                                                            session.items[iIdx].roomColorHex = preset.colorHex
+                                                            engine.updateSession(session)
+                                                        }
+                                                        .buttonStyle(.bordered)
+                                                        .controlSize(.mini)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        HStack(spacing: 12) {
+                                            HStack(spacing: 6) {
+                                                Text(engine.t("菜单栏简称:", "Badge:")).font(.caption).foregroundColor(.secondary)
+                                                TextField(engine.t("主", "M"), text: itemBinding(sIdx, iIdx, \.roomShortName))
+                                                    .textFieldStyle(.roundedBorder)
+                                                    .frame(width: 56)
+                                            }
+                                            HStack(spacing: 6) {
+                                                Text(engine.t("色标:", "Color:")).font(.caption).foregroundColor(.secondary)
+                                                Circle()
+                                                    .fill(Color(hex: currentItem.roomColorHex))
+                                                    .frame(width: 14, height: 14)
+                                                TextField("#059669", text: itemBinding(sIdx, iIdx, \.roomColorHex))
+                                                    .textFieldStyle(.roundedBorder)
+                                                    .frame(width: 82)
+                                            }
+                                        }
+                                    }
+                                    .padding(.top, 6)
+                                }
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.secondary)
                             }
                             .padding(8)
                         }
@@ -492,24 +752,15 @@ struct EditorView: View {
                         GroupBox {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
-                                    Text(engine.t("子阶段计时（按顺序倒计时）", "Stages (Sequential Countdown)"))
+                                    Text(engine.t("子阶段计时", "Stages"))
                                         .font(.system(size: 12, weight: .semibold))
-                                    Spacer()
-                                    Button(engine.t("套用 汇报+问答", "Presentation + Q&A")) {
-                                        var s = engine.sessions[sIdx]
-                                        s.items[iIdx].phases = PresetSchedules.makeReportAndQAPhases(
-                                            reportSec: 600,
-                                            qaSec: 300,
-                                            language: engine.language
-                                        )
-                                        engine.updateSession(s)
-                                    }
-                                    .controlSize(.small)
-
+                                        .fixedSize()
+                                    Spacer(minLength: 6)
                                     Button(action: { addSubPhase(sIdx, iIdx) }) {
                                         Label(engine.t("添加阶段", "Add Stage"), systemImage: "plus")
                                     }
                                     .controlSize(.small)
+                                    .fixedSize()
                                 }
 
                                 let phases = currentItem.phases
@@ -561,19 +812,84 @@ struct EditorView: View {
                                             }
                                         }
 
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(engine.t("本段主持词 / 提醒（可选，留空自动生成）", "Stage Host Script (optional, auto-generated if empty)"))
-                                                .font(.system(size: 10.5))
-                                                .foregroundColor(.secondary)
-                                            NativeTextEditor(
-                                                text: phaseStringBinding(sIdx, iIdx, pIdx, \.customNextHint),
-                                                fontSize: 11.5
-                                            )
-                                            .frame(height: 44)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 5)
-                                                    .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
-                                            )
+                                        if phases.count > 1 {
+                                            let phaseKey = "phase-\(currentItem.id.uuidString)-\(phase.id.uuidString)"
+                                            let savedPhaseText = phase.customNextHint
+                                            let draftPhaseText = vm.scriptDrafts[phaseKey] ?? savedPhaseText
+                                            let isPhaseDirty = draftPhaseText != savedPhaseText
+                                            let isHUDActivePhase: Bool = {
+                                                if let preview = engine.previewedSessionAndItem {
+                                                    return preview.session.id == engine.sessions[sIdx].id &&
+                                                        preview.item.id == currentItem.id &&
+                                                        (preview.phaseIndex ?? 0) == pIdx
+                                                }
+                                                guard engine.sessions[sIdx].id == engine.activeSessionID,
+                                                      let slot = engine.currentSlot,
+                                                      case .phase(let activeI, let activeP, _, _) = slot.kind else { return false }
+                                                return activeI == iIdx && activeP == pIdx
+                                            }()
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                HStack(spacing: 6) {
+                                                    Text(engine.t("本段主持词", "Stage Script"))
+                                                        .font(.system(size: 10.5, weight: .medium))
+                                                        .foregroundColor(.secondary)
+                                                        .fixedSize()
+                                                    if isHUDActivePhase {
+                                                        Text(engine.t("● 悬浮窗显示中", "● Shown in HUD"))
+                                                            .font(.system(size: 10, weight: .semibold))
+                                                            .foregroundColor(Color(hex: "#059669"))
+                                                            .fixedSize()
+                                                    } else {
+                                                        Button(engine.t("在悬浮窗预览", "Preview")) {
+                                                            engine.previewInHUD(sessionID: engine.sessions[sIdx].id, itemID: currentItem.id, phaseID: phase.id)
+                                                        }
+                                                        .buttonStyle(.link)
+                                                        .font(.system(size: 10))
+                                                        .fixedSize()
+                                                    }
+
+                                                    Spacer(minLength: 4)
+
+                                                    if isPhaseDirty {
+                                                        Button(engine.t("还原", "Revert")) {
+                                                            vm.scriptDrafts.removeValue(forKey: phaseKey)
+                                                        }
+                                                        .controlSize(.mini)
+                                                        .fixedSize()
+
+                                                        Button(engine.t("确认同步", "Confirm Sync")) {
+                                                            var s = engine.sessions[sIdx]
+                                                            if s.items.indices.contains(iIdx), s.items[iIdx].phases.indices.contains(pIdx) {
+                                                                s.items[iIdx].phases[pIdx].customNextHint = draftPhaseText
+                                                                engine.updateSession(s)
+                                                            }
+                                                            vm.scriptDrafts.removeValue(forKey: phaseKey)
+                                                            markRecentlySynced(phaseKey)
+                                                        }
+                                                        .buttonStyle(.borderedProminent)
+                                                        .controlSize(.mini)
+                                                        .fixedSize()
+                                                    } else {
+                                                        Text(engine.t("✓ 已同步", "✓ Synced"))
+                                                            .font(.system(size: 10, weight: vm.recentlySyncedKey == phaseKey ? .bold : .regular))
+                                                            .foregroundColor(Color(hex: "#059669"))
+                                                            .fixedSize()
+                                                    }
+                                                }
+                                                NativeTextEditor(
+                                                    text: Binding(
+                                                        get: { vm.scriptDrafts[phaseKey] ?? savedPhaseText },
+                                                        set: { vm.scriptDrafts[phaseKey] = $0 }
+                                                    ),
+                                                    fontSize: 12
+                                                )
+                                                .id("phase-script-\(currentItem.id.uuidString)-\(phase.id.uuidString)")
+                                                .frame(height: 96)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 5)
+                                                        .stroke(isPhaseDirty ? Color.accentColor.opacity(0.7) : (isHUDActivePhase ? Color(hex: "#059669").opacity(0.6) : Color.secondary.opacity(0.25)), lineWidth: isPhaseDirty ? 1.2 : 1)
+                                                )
+                                            }
                                         }
                                     }
                                     .padding(8)
@@ -584,88 +900,175 @@ struct EditorView: View {
                             .padding(6)
                         }
 
-                        // Item Host Script (bound to this agenda item, shown directly in HUD)
-                        GroupBox(engine.t("本环节主持词 / 流程介绍（随环节显示在悬浮窗下方）", "Item Host Script (shown in HUD)")) {
+                        // Single-phase Item Host Script (shown only when item has 1 stage; multi-stage items edit per-stage scripts above)
+                        if currentItem.phases.count <= 1 {
+                            let singleKey = "item-\(currentItem.id.uuidString)"
+                            let savedSingleText = singlePhaseHostScriptBinding(sIdx, iIdx).wrappedValue
+                            let draftSingleText = vm.scriptDrafts[singleKey] ?? savedSingleText
+                            let isSingleDirty = draftSingleText != savedSingleText
+
+                            GroupBox {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        Text(engine.t("本环节主持词", "Item Host Script"))
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .fixedSize()
+                                        Spacer(minLength: 4)
+                                        if isSingleDirty {
+                                            Button(engine.t("还原", "Revert")) {
+                                                vm.scriptDrafts.removeValue(forKey: singleKey)
+                                            }
+                                            .controlSize(.small)
+                                            .fixedSize()
+
+                                            Button(engine.t("确认同步到悬浮窗", "Confirm Sync")) {
+                                                singlePhaseHostScriptBinding(sIdx, iIdx).wrappedValue = draftSingleText
+                                                vm.scriptDrafts.removeValue(forKey: singleKey)
+                                                markRecentlySynced(singleKey)
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .controlSize(.small)
+                                            .fixedSize()
+                                        } else {
+                                            Text(engine.t("✓ 已同步", "✓ Synced"))
+                                                .font(.system(size: 11, weight: vm.recentlySyncedKey == singleKey ? .bold : .regular))
+                                                .foregroundColor(Color(hex: "#059669"))
+                                                .fixedSize()
+                                        }
+                                    }
+                                    NativeTextEditor(
+                                        text: Binding(
+                                            get: { vm.scriptDrafts[singleKey] ?? savedSingleText },
+                                            set: { vm.scriptDrafts[singleKey] = $0 }
+                                        ),
+                                        fontSize: 12
+                                    )
+                                    .id("item-script-\(currentItem.id.uuidString)")
+                                    .frame(height: 116)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(isSingleDirty ? Color.accentColor.opacity(0.75) : Color.secondary.opacity(0.28), lineWidth: isSingleDirty ? 1.2 : 1)
+                                    )
+                                }
+                                .padding(8)
+                            }
+                        }
+
+                        // Per-Item Action Notes / Memo (explicit confirm sync with HUD)
+                        let noteKey = "note-\(currentItem.id.uuidString)"
+                        let savedNoteText = currentItem.actionNote
+                        let draftNoteText = vm.noteDrafts[currentItem.id] ?? savedNoteText
+                        let isNoteDirty = draftNoteText != savedNoteText
+
+                        GroupBox {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(engine.t("可填写开场介绍、串词或本环节注意事项；Markdown 导入的「主持词」列也会自动填到这里。", "Optional opening cue or notes for this item; also populated from Markdown import."))
-                                    .font(.system(size: 10.5))
-                                    .foregroundColor(.secondary)
+                                HStack(spacing: 6) {
+                                    Text(engine.t("本环节备忘 / 行动项", "Item Notes / Action Items"))
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .fixedSize()
+                                    Spacer(minLength: 4)
+                                    if isNoteDirty {
+                                        Button(engine.t("还原", "Revert")) {
+                                            vm.noteDrafts.removeValue(forKey: currentItem.id)
+                                        }
+                                        .controlSize(.small)
+                                        .fixedSize()
+
+                                        Button(engine.t("确认同步到悬浮窗", "Confirm Sync")) {
+                                            var s = engine.sessions[sIdx]
+                                            if s.items.indices.contains(iIdx) {
+                                                s.items[iIdx].actionNote = draftNoteText
+                                                engine.updateSession(s)
+                                            }
+                                            vm.noteDrafts.removeValue(forKey: currentItem.id)
+                                            markRecentlySynced(noteKey)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                        .fixedSize()
+                                    } else {
+                                        Text(engine.t("✓ 已同步", "✓ Synced"))
+                                            .font(.system(size: 11, weight: vm.recentlySyncedKey == noteKey ? .bold : .regular))
+                                            .foregroundColor(Color(hex: "#059669"))
+                                            .fixedSize()
+                                    }
+                                }
                                 NativeTextEditor(
-                                    text: itemBinding(sIdx, iIdx, \.hostScript),
+                                    text: Binding(
+                                        get: { vm.noteDrafts[currentItem.id] ?? savedNoteText },
+                                        set: { vm.noteDrafts[currentItem.id] = $0 }
+                                    ),
                                     fontSize: 12
                                 )
-                                .frame(height: 84)
+                                .id("item-note-\(currentItem.id.uuidString)")
+                                .frame(height: 96)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6)
-                                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                                        .stroke(isNoteDirty ? Color.accentColor.opacity(0.75) : Color.secondary.opacity(0.28), lineWidth: isNoteDirty ? 1.2 : 1)
                                 )
-                                HStack {
-                                    Button("复制本环节主持词") {
-                                        engine.copyTextToClipboard(currentItem.hostScript, feedbackLabel: "已复制本环节主持词")
-                                    }
-                                    .controlSize(.small)
-                                    .disabled(currentItem.hostScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                    Spacer()
-                                }
                             }
                             .padding(8)
                         }
 
-                        // Reviewer Override & Quick Copy Host Scripts
-                        GroupBox("嘉宾名单与快捷复制话术") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("本环节指定点评嘉宾（留空则沿用本场点评团队）")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                    TextField(
-                                        engine.sessions[sIdx].reviewerTeam.isEmpty
-                                            ? PresetSchedules.defaultReviewerTeamDisplay
-                                            : engine.sessions[sIdx].reviewerTeam.joined(separator: "、"),
-                                        text: itemReviewersBinding(sIdx, iIdx)
-                                    )
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 12))
-                                }
-
-                                HStack(spacing: 8) {
-                                    Button("复制进场话术") {
-                                        engine.copyScriptToClipboard(.enter, for: currentItem)
-                                    }
-                                    .controlSize(.small)
-
-                                    Button("复制点评话术") {
-                                        engine.copyScriptToClipboard(.review, for: currentItem)
-                                    }
-                                    .controlSize(.small)
-
-                                    Button("复制离场话术") {
-                                        engine.copyScriptToClipboard(.exit, for: currentItem)
-                                    }
-                                    .controlSize(.small)
-
-                                    if let fb = engine.lastCopiedFeedback {
-                                        Text("✓ \(fb)")
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundColor(Color(hex: "#059669"))
-                                    }
-                                    Spacer()
-                                }
-
-                                Divider()
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("进场自定义提示（可选）").font(.caption).foregroundColor(.secondary)
-                                    TextField("留空自动提示：请点评团队进入【会议室】", text: itemBinding(sIdx, iIdx, \.customEnterNote))
+                        // Participants Override & Quick Copy Host Scripts (collapsed by default to keep main view uncluttered)
+                        GroupBox {
+                            DisclosureGroup(engine.t("更多：参与人与换场话术（可选）", "More: Participants & Transition Cues (optional)")) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(engine.t("本环节参与人（留空则沿用本场参与人）", "Item-specific participants (uses session participants if empty)"))
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                        TextField(
+                                            engine.sessions[sIdx].reviewerTeam.isEmpty
+                                                ? PresetSchedules.defaultReviewerTeamDisplay
+                                                : engine.sessions[sIdx].reviewerTeam.joined(separator: "、"),
+                                            text: itemReviewersBinding(sIdx, iIdx)
+                                        )
                                         .textFieldStyle(.roundedBorder)
+                                        .font(.system(size: 12))
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        Button("复制进场话术") {
+                                            engine.copyScriptToClipboard(.enter, for: currentItem)
+                                        }
+                                        .controlSize(.small)
+
+                                        Button("复制点评话术") {
+                                            engine.copyScriptToClipboard(.review, for: currentItem)
+                                        }
+                                        .controlSize(.small)
+
+                                        Button("复制离场话术") {
+                                            engine.copyScriptToClipboard(.exit, for: currentItem)
+                                        }
+                                        .controlSize(.small)
+
+                                        if let fb = engine.lastCopiedFeedback {
+                                            Text("✓ \(fb)")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundColor(Color(hex: "#059669"))
+                                        }
+                                        Spacer()
+                                    }
+
+                                    Divider()
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("进场自定义提示（可选）").font(.caption).foregroundColor(.secondary)
+                                        TextField("留空自动提示：请点评团队进入【会议室】", text: itemBinding(sIdx, iIdx, \.customEnterNote))
+                                            .textFieldStyle(.roundedBorder)
+                                    }
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("离场自定义提示（可选）").font(.caption).foregroundColor(.secondary)
+                                        TextField("留空自动判断是否换场或留守", text: itemBinding(sIdx, iIdx, \.customExitNote))
+                                            .textFieldStyle(.roundedBorder)
+                                    }
                                 }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("离场自定义提示（可选）").font(.caption).foregroundColor(.secondary)
-                                    TextField("留空自动判断是否换场或留守", text: itemBinding(sIdx, iIdx, \.customExitNote))
-                                        .textFieldStyle(.roundedBorder)
-                                }
+                                .padding(.top, 8)
                             }
-                            .padding(8)
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(6)
                         }
                     }
                     .padding(16)
@@ -674,6 +1077,15 @@ struct EditorView: View {
                 Text("在中间列表选择一个环节进行定制")
                     .foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func markRecentlySynced(_ key: String) {
+        vm.recentlySyncedKey = key
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if vm.recentlySyncedKey == key {
+                vm.recentlySyncedKey = nil
             }
         }
     }
@@ -773,6 +1185,28 @@ struct EditorView: View {
                       engine.sessions[sIdx].items.indices.contains(iIdx) else { return }
                 var s = engine.sessions[sIdx]
                 s.items[iIdx][keyPath: keyPath] = val
+                engine.updateSession(s)
+            }
+        )
+    }
+
+    private func singlePhaseHostScriptBinding(_ sIdx: Int, _ iIdx: Int) -> Binding<String> {
+        Binding(
+            get: {
+                guard engine.sessions.indices.contains(sIdx),
+                      engine.sessions[sIdx].items.indices.contains(iIdx) else { return "" }
+                let item = engine.sessions[sIdx].items[iIdx]
+                if !item.hostScript.isEmpty { return item.hostScript }
+                return item.phases.first?.customNextHint ?? ""
+            },
+            set: { val in
+                guard engine.sessions.indices.contains(sIdx),
+                      engine.sessions[sIdx].items.indices.contains(iIdx) else { return }
+                var s = engine.sessions[sIdx]
+                s.items[iIdx].hostScript = val
+                if s.items[iIdx].phases.count == 1 && !s.items[iIdx].phases[0].customNextHint.isEmpty {
+                    s.items[iIdx].phases[0].customNextHint = ""
+                }
                 engine.updateSession(s)
             }
         )
@@ -918,17 +1352,36 @@ struct EditorView: View {
     }
 
     private func addSubPhase(_ sIdx: Int, _ iIdx: Int) {
+        guard engine.sessions.indices.contains(sIdx),
+              engine.sessions[sIdx].items.indices.contains(iIdx) else { return }
         var s = engine.sessions[sIdx]
+        if s.items[iIdx].phases.count == 1 {
+            let existing = s.items[iIdx].hostScript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !existing.isEmpty && s.items[iIdx].phases[0].customNextHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.items[iIdx].phases[0].customNextHint = s.items[iIdx].hostScript
+                s.items[iIdx].hostScript = ""
+            }
+        }
         s.items[iIdx].phases.append(
-            SubPhase(kind: .custom, label: "新阶段", durationSeconds: 3 * 60, warningLeadSeconds: 30)
+            SubPhase(kind: .custom, label: engine.t("新阶段", "New Stage"), durationSeconds: 3 * 60, warningLeadSeconds: 30)
         )
         engine.updateSession(s)
     }
 
     private func removeSubPhase(_ sIdx: Int, _ iIdx: Int, _ pIdx: Int) {
+        guard engine.sessions.indices.contains(sIdx),
+              engine.sessions[sIdx].items.indices.contains(iIdx),
+              engine.sessions[sIdx].items[iIdx].phases.indices.contains(pIdx) else { return }
         var s = engine.sessions[sIdx]
         guard s.items[iIdx].phases.count > 1 else { return }
         s.items[iIdx].phases.remove(at: pIdx)
+        if s.items[iIdx].phases.count == 1 {
+            let remaining = s.items[iIdx].phases[0].customNextHint.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remaining.isEmpty && s.items[iIdx].hostScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.items[iIdx].hostScript = s.items[iIdx].phases[0].customNextHint
+                s.items[iIdx].phases[0].customNextHint = ""
+            }
+        }
         engine.updateSession(s)
     }
 
@@ -1088,7 +1541,7 @@ struct MarkdownImportSheet: View {
 
             // Options & Confirm
             HStack {
-                Toggle("单段自动补5步", isOn: $importVM.autoExpandFiveStep)
+                Toggle(engine.t("单段自动拆汇报+点评", "Auto-split Presentation + Review"), isOn: $importVM.autoExpandFiveStep)
                     .font(.system(size: 11.5))
 
                 Toggle("覆盖同名场次", isOn: $importVM.replaceMatchingNames)

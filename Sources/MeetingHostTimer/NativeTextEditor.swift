@@ -37,9 +37,12 @@ struct NativeTextEditor: NSViewRepresentable {
         textView.textColor = NSColor.labelColor
         textView.backgroundColor = NSColor.textBackgroundColor
         textView.textContainerInset = NSSize(width: 4, height: 5)
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
         textView.string = text
 
@@ -61,8 +64,9 @@ struct NativeTextEditor: NSViewRepresentable {
         if textView.hasMarkedText() {
             return
         }
-        // Avoid clobbering active typing on periodic timer ticks
-        if textView.window?.firstResponder === textView {
+        // Avoid clobbering active typing only when THIS window is key and this textView is focused.
+        // When the user edits the same field in another window (e.g. Editor ↔ HUD), allow live sync.
+        if textView.window?.isKeyWindow == true && textView.window?.firstResponder === textView {
             return
         }
         if textView.string != text {
@@ -84,9 +88,10 @@ struct NativeTextEditor: NSViewRepresentable {
             guard let tv = notification.object as? NSTextView else { return }
             if tv.hasMarkedText() { return }
             let newText = tv.string
-            if parent.text != newText {
-                DispatchQueue.main.async { [weak self] in
-                    self?.parent.text = newText
+            let binding = parent.$text
+            if binding.wrappedValue != newText {
+                DispatchQueue.main.async {
+                    binding.wrappedValue = newText
                 }
             }
         }

@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         bindAppearanceToGlass()
         agentBridge = AgentBridge(engine: engine, appDelegate: self)
 
+        openEditor()
         showHUD()
     }
 
@@ -64,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openEditor()
         showHUD()
         return true
     }
@@ -260,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let width = (savedW >= Double(FloatingHUDView.minWidth) && savedW <= Double(FloatingHUDView.maxWidth))
             ? CGFloat(savedW)
             : FloatingHUDView.defaultWidth
-        let height = (savedH >= Double(FloatingHUDView.expandedHeight) && savedH <= 420)
+        let height = (savedH >= Double(FloatingHUDView.expandedHeight) && savedH <= 860)
             ? CGFloat(savedH)
             : FloatingHUDView.expandedHeight
         let initialSize = NSSize(width: width, height: height)
@@ -279,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hudPanel = FloatingPanel(contentRect: NSRect(origin: origin, size: initialSize))
         hudPanel.delegate = self
         hudPanel.minSize = NSSize(width: FloatingHUDView.minWidth, height: FloatingHUDView.expandedHeight)
-        hudPanel.maxSize = NSSize(width: FloatingHUDView.maxWidth, height: 600)
+        hudPanel.maxSize = NSSize(width: FloatingHUDView.maxWidth, height: 860)
 
         let hudView = FloatingHUDView(
             engine: engine,
@@ -398,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func resizeHUD(compact: Bool) {
         guard let panel = hudPanel else { return }
         let savedH = UserDefaults.standard.double(forKey: hudExpandedHeightKey)
-        let expandedH: CGFloat = (savedH >= Double(FloatingHUDView.expandedHeight) && savedH <= 420)
+        let expandedH: CGFloat = (savedH >= Double(FloatingHUDView.expandedHeight) && savedH <= 860)
             ? CGFloat(savedH)
             : FloatingHUDView.expandedHeight
         let targetHeight: CGFloat = compact ? FloatingHUDView.compactHeight : expandedH
@@ -409,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.maxSize = NSSize(width: FloatingHUDView.maxWidth, height: FloatingHUDView.compactHeight)
         } else {
             panel.minSize = NSSize(width: FloatingHUDView.minWidth, height: FloatingHUDView.expandedHeight)
-            panel.maxSize = NSSize(width: FloatingHUDView.maxWidth, height: 600)
+            panel.maxSize = NSSize(width: FloatingHUDView.maxWidth, height: 860)
         }
         let newFrame = NSRect(
             x: currentFrame.origin.x,
@@ -478,6 +480,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Editor Window
 
     @objc func openEditor() {
+        editorVM.selectedSessionID = engine.activeSessionID
+        if let activeItemID = engine.activeHostScriptItemID {
+            editorVM.selectedItemID = activeItemID
+        }
         if let existing = editorWindow {
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
@@ -491,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = NSWindow(contentViewController: hosting)
         window.title = "主持议程定制编辑器 · 主持计时"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(NSSize(width: 1000, height: 670))
+        window.setContentSize(NSSize(width: 880, height: 660))
         window.center()
         window.isReleasedWhenClosed = false
         self.editorWindow = window

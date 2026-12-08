@@ -1,7 +1,7 @@
 import Foundation
 
 enum PresetSchedules {
-    static let currentPresetVersion = 3
+    static let currentPresetVersion = 4
 
     /// 默认嘉宾名单（留空，按需在编辑器或 Markdown 中填写）
     static let defaultReviewerTeam: [String] = []
@@ -31,7 +31,7 @@ enum PresetSchedules {
         ]
     }
 
-    /// 通用两阶段模板（汇报 + 问答 / Presentation + Q&A）
+    /// 通用两阶段模板（汇报 + 点评 / Presentation + Review）
     static func makeReportAndQAPhases(
         reportSec: Int = 600,
         qaSec: Int = 300,
@@ -49,7 +49,7 @@ enum PresetSchedules {
             ),
             SubPhase(
                 kind: .review,
-                label: language == .en ? "Q&A" : "问答",
+                label: language == .en ? "Review" : "点评",
                 durationSeconds: max(30, qaSec),
                 warningLeadSeconds: min(60, max(15, qaSec / 4)),
                 customNextHint: qaScript
@@ -85,8 +85,9 @@ enum PresetSchedules {
     static var morningSession: MeetingSession {
         let mainRoom = makeRoom("主会场")
         return MeetingSession(
+            meetingName: "示例会议",
             name: "产品评审会 · 线上示例",
-            subtitle: "09:30–10:30 · 4 环节 · 汇报 + 问答",
+            subtitle: "09:30–10:30 · 4 环节 · 汇报 + 点评",
             reviewerTeam: [],
             items: [
                 singleItem(
@@ -95,7 +96,7 @@ enum PresetSchedules {
                     startHHMM: "09:30",
                     minutes: 5,
                     label: "开场",
-                    hostScript: "各位好，欢迎参加今天的线上评审会。本次会议共两个核心议题，请发言人按倒计时把控节奏，每题结束后留出集中问答时间。"
+                    hostScript: "各位好，欢迎参加今天的线上评审会。本次会议共两个核心议题，请发言人按倒计时把控节奏，每题结束后留出集中点评时间。"
                 ),
                 AgendaItem(
                     roomName: mainRoom.name,
@@ -107,7 +108,7 @@ enum PresetSchedules {
                         reportSec: 600,
                         qaSec: 600,
                         reportScript: "下面进入议题 1「核心方案演示」，汇报时长 10 分钟，请先给核心结论再展开细节。",
-                        qaScript: "感谢演示，下面进入 10 分钟问答与讨论，欢迎各位开麦或举手提问。",
+                        qaScript: "感谢演示，下面进入 10 分钟点评与讨论，欢迎各位嘉宾发表意见。",
                         language: .zh
                     )
                 ),
@@ -121,7 +122,7 @@ enum PresetSchedules {
                         reportSec: 600,
                         qaSec: 600,
                         reportScript: "进入议题 2「里程碑与风险对齐」，汇报 10 分钟，请重点说明关键依赖与时间节点。",
-                        qaScript: "进入 10 分钟对齐讨论，请确认各项风险的责任人与截止时间。",
+                        qaScript: "进入 10 分钟点评与对齐，请确认各项风险的责任人与截止时间。",
                         language: .zh
                     )
                 ),
@@ -139,6 +140,7 @@ enum PresetSchedules {
 
     static var afternoonSession: MeetingSession {
         MeetingSession(
+            meetingName: "示例会议",
             name: "团队周会 · 同步示例",
             subtitle: "14:00–14:45 · 4 环节 · 单段控时",
             reviewerTeam: [],
@@ -160,6 +162,7 @@ enum PresetSchedules {
 
     static var englishMorningSession: MeetingSession {
         MeetingSession(
+            meetingName: "Demo Meetings",
             name: "Product Review · Online Demo",
             subtitle: "09:30–10:30 · 4 items · Presentation + Q&A",
             reviewerTeam: [],
@@ -218,6 +221,7 @@ enum PresetSchedules {
 
     static var englishAfternoonSession: MeetingSession {
         MeetingSession(
+            meetingName: "Demo Meetings",
             name: "Weekly Team Sync · Demo",
             subtitle: "14:00–14:45 · 4 items · Single Stage",
             reviewerTeam: [],

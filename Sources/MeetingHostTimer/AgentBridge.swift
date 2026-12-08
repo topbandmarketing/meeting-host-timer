@@ -121,7 +121,7 @@ final class AgentBridge {
         }
 
         let snapshot = RuntimeStateSnapshot(
-            appVersion: "2.1.0",
+            appVersion: "2.3.0",
             updatedAt: isoFormatter.string(from: Date()),
             activeSessionId: engine.activeSession.id.uuidString,
             activeSessionName: engine.activeSession.name,

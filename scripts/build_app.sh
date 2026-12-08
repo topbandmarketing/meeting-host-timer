@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "Building 主持计时.app (release v2.2.0)..."
+echo "Building 主持计时.app (release v2.3.0)..."
 APP_DIR="$ROOT_DIR/主持计时.app"
 BUILD_DIR="$ROOT_DIR/.build"
 CACHE_DIR="/tmp/mht-swift-module-cache"
@@ -76,7 +76,7 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.2.0</string>
+    <string>2.3.0</string>
     <key>CFBundleVersion</key>
     <string>5</string>
     <key>LSMinimumSystemVersion</key>

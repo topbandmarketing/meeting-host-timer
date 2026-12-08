@@ -12,33 +12,41 @@ enum MarkdownAgendaParser {
     }
 
     static let sampleMarkdownTemplate: String = """
-    # 产品评审会 · 线上示例
-    > 09:30–10:30 · 4 环节 · 汇报 + 问答
+    # 产品评审会
+
+    ## 上午场 · 线上示例
+    > 09:30–10:30 · 4 环节 · 汇报 + 点评
+    参与人：产品负责人、研发负责人、设计负责人
     备忘录：开场前 1 分钟确认屏幕共享与麦克风正常。
 
-    | 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 |
-    | --- | --- | --- | --- | --- |
-    | 09:30 | 主会场 | 开场与议程同步 | 5m | 各位好，欢迎参加今天的线上评审会，请发言人按倒计时把控节奏。 |
-    | 09:35 | 主会场 | 议题 1：核心方案演示 | 汇报 10m + 问答 10m | 汇报：请先给核心结论再展开细节。<br>问答：欢迎各位开麦或举手提问。 |
-    | 09:55 | 主会场 | 议题 2：里程碑与风险对齐 | 汇报 10m + 讨论 10m | 汇报：请重点说明关键依赖与时间节点。<br>讨论：请确认责任人与截止时间。 |
-    | 10:15 | 主会场 | 行动项确认与总结 | 15m | 最后一起复核结论与行动项，会后纪要同步群里。 |
+    | 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 | 备忘 |
+    | --- | --- | --- | --- | --- | --- |
+    | 09:30 | 主会场 | 开场与议程同步 | 5m | 各位好，欢迎参加今天的线上评审会，请发言人按倒计时把控节奏。 | 确认投屏与录音开启 |
+    | 09:35 | 主会场 | 议题 1：核心方案演示 | 汇报 10m + 点评 10m | 汇报：请先给核心结论再展开细节。<br>点评：进入 10 分钟互动点评时间。 | 关注关键性能指标 |
+    | 09:55 | 主会场 | 议题 2：里程碑与风险对齐 | 汇报 10m + 点评 10m | 汇报：请重点说明关键依赖与时间节点。<br>点评：请确认责任人与截止时间。 | 明确风险负责人 |
+    | 10:15 | 主会场 | 行动项确认与总结 | 15m | 最后一起复核结论与行动项，会后纪要同步群里。 | 会后整理待办清单 |
     """
 
     static let agentConversionPrompt: String = """
     请把我下面提供的会议日程/Excel/截图整理成「主持计时.app」可直接粘贴导入的标准 Markdown 日程表。
 
     输出要求（只输出一个 Markdown 代码块，不要多余解释）：
-    1. 每个场次用一级标题 `# 场次名称` 开头（如 `# 产品评审会`）；若包含多个场次（如上午场、下午场），放在同一个 Markdown 里，每场单独用 `# 场次名称` 分段，App 会自动拆分成多个场次一次导入
-    2. 紧跟第二行用 `> 副标题`（时间范围与场次说明）
-    3. 可选第三行用 `嘉宾：姓名1、姓名2、...`（若原日程无嘉宾/发言人名单则省略）
-    4. 可选第四行用 `备忘录：...`（放整场通用注意事项、会议号、投屏/共享屏幕提醒）
-    5. 紧接着输出 Markdown 表格，使用以下列：
-       `| 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 |`
-    6. 规则：
-       - `时间` 使用 24 小时制 `HH:MM`（如 `09:30`）
-       - `会场` 填会议室名或 `主会场`
-       - `时长 / 阶段`：单段环节直接填总时长（如 `5m`、`15m`）；若一个环节包含多个子阶段，用 `+` 拼接（如 `汇报 10m + 问答 5m`、`演示 10m + 讨论 10m`），时长支持 `m`（分钟）或 `s`（秒）
-       - `主持词` 列可填该环节的主持词（支持换行用 `<br>`，请勿在内容中使用竖线 `|`）；若要给各子阶段分别写不同口播词，可按 `汇报：...<br>问答：...` 格式填写，没有则填 `-`
+    1. 按「会议 → 会议场次 → 环节 → 子环节」四层组织：
+       - 一级标题 `# 会议名称`（整场大议题/会议名称，如 `# 季度战略评审会`）
+       - 二级标题 `## 场次名称`（如 `## 上午场`、`## 下午场`；多个场次放在同一个 Markdown 里，App 会自动归到同一会议下一次导入）
+    2. 每个场次标题下方紧跟元数据行：
+       - `> 副标题`（时间范围与场次概要）
+       - 可选：`参与人：姓名1、姓名2、...`（若原日程无统一参与人名单则省略）
+       - 可选：`备忘录：...`（放本场通用注意事项、会议号、投屏/转场提醒等）
+    3. 紧接着输出 Markdown 表格，使用以下列：
+       `| 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 | 备忘 |`
+    4. 填写规则：
+       - `时间`：24 小时制 `HH:MM`（如 `09:30`）
+       - `会场`：填会议室名或 `主会场`
+       - `环节`：该环节的题目名称（如 `开场`、`议题1：xxx`、`总结`）
+       - `时长 / 阶段`：单段环节直接填总时长（如 `5m`、`15m`）；多子环节用 `+` 拼接（如 `汇报 10m + 点评 5m`），时长支持 `m`（分钟）或 `s`（秒）；无需把进场、离场单独拆成子环节
+       - `主持词`：填该环节的主持词（支持换行用 `<br>`，请勿在内容中使用竖线 `|`）；若多个子环节需分别写不同口播词，按 `汇报：...<br>点评：...` 格式填写，没有则填 `-`
+       - `备忘`：填本环节对应的具体参与人、弹性时间、空档/转场提醒或待办事项（没有则填 `-`），切到该环节时悬浮窗会自动显示
 
     以下是我的原始日程内容：
     （在此粘贴你的会议议程/文字/表格）
@@ -73,25 +81,54 @@ enum MarkdownAgendaParser {
         let allLines = cleaned.components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
 
-        // Split by top-level H1 headings (`# 场次名称`, excluding `##`)
-        var chunks: [[String]] = []
+        // Support both 4-level (`# Meeting` -> `## Session`) and legacy 3-level (`# Session`)
+        let hasH2Sessions = allLines.contains { raw in
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            return t.hasPrefix("## ") || (t.hasPrefix("##") && !t.hasPrefix("###") && t.count > 2)
+        }
+
+        var chunks: [(meetingName: String, lines: [String])] = []
+        var currentMeetingName = ""
         var currentChunk: [String] = []
-        var seenH1 = false
+        var seenSplitHeading = false
 
         for rawLine in allLines {
             let trimmedLine = rawLine.trimmingCharacters(in: .whitespaces)
-            let isTopLevelH1 = trimmedLine.hasPrefix("# ") || (trimmedLine.hasPrefix("#") && !trimmedLine.hasPrefix("##") && trimmedLine.count > 1)
-            if isTopLevelH1 {
-                if seenH1 && !currentChunk.isEmpty {
-                    chunks.append(currentChunk)
-                    currentChunk = []
+            let isH1 = trimmedLine.hasPrefix("# ") || (trimmedLine.hasPrefix("#") && !trimmedLine.hasPrefix("##") && trimmedLine.count > 1)
+            let isH2 = trimmedLine.hasPrefix("## ") || (trimmedLine.hasPrefix("##") && !trimmedLine.hasPrefix("###") && trimmedLine.count > 2)
+
+            if hasH2Sessions {
+                if isH1 {
+                    if seenSplitHeading && !currentChunk.isEmpty {
+                        chunks.append((currentMeetingName, currentChunk))
+                        currentChunk = []
+                        seenSplitHeading = false
+                    }
+                    let title = String(trimmedLine.drop(while: { $0 == "#" || $0 == " " })).trimmingCharacters(in: .whitespaces)
+                    if !title.isEmpty { currentMeetingName = title }
+                    continue
                 }
-                seenH1 = true
+                if isH2 {
+                    if seenSplitHeading && !currentChunk.isEmpty {
+                        chunks.append((currentMeetingName, currentChunk))
+                        currentChunk = []
+                    }
+                    seenSplitHeading = true
+                }
+                currentChunk.append(rawLine)
+            } else {
+                if isH1 {
+                    if seenSplitHeading && !currentChunk.isEmpty {
+                        chunks.append((currentMeetingName, currentChunk))
+                        currentChunk = []
+                    }
+                    seenSplitHeading = true
+                }
+                currentChunk.append(rawLine)
             }
-            currentChunk.append(rawLine)
         }
         if !currentChunk.isEmpty {
-            chunks.append(currentChunk)
+            chunks.append((currentMeetingName, currentChunk))
         }
 
         var parsedSessions: [MeetingSession] = []
@@ -99,7 +136,7 @@ enum MarkdownAgendaParser {
         var allNotes: [String] = []
 
         for chunk in chunks {
-            if let single = parseSingleSession(lines: chunk, autoExpandFiveStep: autoExpandFiveStep) {
+            if let single = parseSingleSession(lines: chunk.lines, defaultMeetingName: chunk.meetingName, autoExpandFiveStep: autoExpandFiveStep) {
                 parsedSessions.append(single.session)
                 allWarnings.append(contentsOf: single.warnings)
                 if let note = single.note, !note.isEmpty, !allNotes.contains(note) {
@@ -115,8 +152,10 @@ enum MarkdownAgendaParser {
 
     private static func parseSingleSession(
         lines: [String],
+        defaultMeetingName: String = "",
         autoExpandFiveStep: Bool
     ) -> (session: MeetingSession, warnings: [String], note: String?)? {
+        var meetingName = defaultMeetingName
         var sessionName = "导入的会议场次"
         var subtitle = ""
         var reviewerTeam: [String] = []
@@ -158,7 +197,12 @@ enum MarkdownAgendaParser {
                 continue
             }
 
-            if let metaReviewers = extractMetadataValue(line, prefixes: ["点评团队", "嘉宾名单", "评审团队", "嘉宾", "点评嘉宾", "Guests", "Reviewers", "Speakers"]) {
+            if let metaMeeting = extractMetadataValue(line, prefixes: ["会议", "会议名称", "所属会议", "Meeting"]) {
+                if !metaMeeting.isEmpty { meetingName = metaMeeting }
+                continue
+            }
+
+            if let metaReviewers = extractMetadataValue(line, prefixes: ["参与人", "参会人", "参会人员", "点评团队", "嘉宾名单", "评审团队", "嘉宾", "点评嘉宾", "Participants", "Attendees", "Guests", "Reviewers", "Speakers"]) {
                 reviewerTeam = splitReviewers(metaReviewers)
                 continue
             }
@@ -208,11 +252,12 @@ enum MarkdownAgendaParser {
         if subtitle.isEmpty {
             let startStr = items.first?.formattedStartTime ?? ""
             let endStr = items.last?.formattedHardEndTime ?? ""
-            let teamNote = reviewerTeam.isEmpty ? "" : " · 嘉宾\(reviewerTeam.count)人"
+            let teamNote = reviewerTeam.isEmpty ? "" : " · 参与人\(reviewerTeam.count)人"
             subtitle = "\(startStr)–\(endStr) · \(items.count) 环节\(teamNote)"
         }
 
         let session = MeetingSession(
+            meetingName: meetingName,
             name: sessionName,
             subtitle: subtitle,
             reviewerTeam: reviewerTeam,
@@ -225,7 +270,7 @@ enum MarkdownAgendaParser {
     // MARK: - Markdown Table Parser
 
     private enum ColumnRole {
-        case time, room, title, discuss, enter, report, review, exit, flex, duration, reviewers, hostScript, unknown
+        case time, room, title, discuss, enter, report, review, exit, flex, duration, reviewers, hostScript, actionNote, unknown
     }
 
     private static func parseMarkdownTable(
@@ -359,7 +404,24 @@ enum MarkdownAgendaParser {
                         leftoverLines.append(t)
                     }
                 }
-                itemHostScript = matchedAnyPhase ? leftoverLines.joined(separator: "\n") : normalized
+                if matchedAnyPhase {
+                    itemHostScript = leftoverLines.joined(separator: "\n")
+                } else if phases.count > 1 {
+                    let targetIdx = phases.firstIndex(where: { $0.kind == .report || $0.kind == .single }) ?? 0
+                    phases[targetIdx].customNextHint = normalized
+                    itemHostScript = ""
+                } else {
+                    itemHostScript = normalized
+                }
+            }
+
+            var itemActionNote = ""
+            if let rawNote = cell(.actionNote), rawNote != "-", rawNote != "—" {
+                itemActionNote = rawNote
+                    .replacingOccurrences(of: "<br>", with: "\n")
+                    .replacingOccurrences(of: "<br/>", with: "\n")
+                    .replacingOccurrences(of: "\\n", with: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
             }
 
             let item = AgendaItem(
@@ -370,7 +432,8 @@ enum MarkdownAgendaParser {
                 plannedStartMinutes: plannedStart,
                 phases: phases,
                 reviewers: itemReviewers,
-                hostScript: itemHostScript
+                hostScript: itemHostScript,
+                actionNote: itemActionNote
             )
             items.append(item)
             lastEndMinutes = (item.plannedHardEndSeconds + 59) / 60
@@ -475,6 +538,7 @@ enum MarkdownAgendaParser {
         if h.contains("离场") || h.contains("退场") || h.contains("换场") { return .exit }
         if h.contains("弹性") || h.contains("缓冲") { return .flex }
         if h.contains("嘉宾") || h.contains("点评人") || h.contains("团队") || h.contains("人员") || h.contains("guest") || h.contains("speaker") { return .reviewers }
+        if h.contains("备忘") || h.contains("行动项") || h == "memo" || h == "notes" || h == "action" || h.contains("action") { return .actionNote }
         if h.contains("主持词") || h.contains("串词") || h.contains("话术") || h.contains("备注") || h.contains("提醒") || h.contains("script") || h.contains("note") { return .hostScript }
         return .unknown
     }
@@ -616,18 +680,12 @@ enum MarkdownAgendaParser {
     private static func expandDuration(_ totalSec: Int, title: String, autoExpandFiveStep: Bool) -> [SubPhase] {
         let isSimpleTitle = title.contains("开场") || title.contains("总结") || title.contains("茶歇") || title.contains("休息")
         if autoExpandFiveStep && !isSimpleTitle && totalSec >= 300 {
-            let discussSec = 60
-            let enterSec = 30
-            let exitSec = 30
-            let core = max(180, totalSec - discussSec - enterSec - exitSec)
-            let reportSec = max(60, Int((Double(core) * 0.38 / 30.0).rounded()) * 30)
-            let reviewSec = max(60, core - reportSec)
-            return PresetSchedules.makeFiveStepPhases(
-                discussSec: discussSec,
-                enterSec: enterSec,
+            let reportSec = max(60, Int((Double(totalSec) * 0.45 / 30.0).rounded()) * 30)
+            let reviewSec = max(60, totalSec - reportSec)
+            return PresetSchedules.makeReportAndQAPhases(
                 reportSec: reportSec,
-                reviewSec: reviewSec,
-                exitSec: exitSec
+                qaSec: reviewSec,
+                language: .zh
             )
         }
         return [
@@ -647,14 +705,21 @@ enum MarkdownAgendaParser {
         let trimmedNote = generalNote.trimmingCharacters(in: .whitespacesAndNewlines)
         var blocks: [String] = []
 
+        var lastMeetingName: String? = nil
         for (idx, session) in sessions.enumerated() {
             var lines: [String] = []
-            lines.append("# \(session.name)")
+            let mName = session.resolvedMeetingName
+            if mName != lastMeetingName {
+                lines.append("# \(mName)")
+                lines.append("")
+                lastMeetingName = mName
+            }
+            lines.append("## \(session.name)")
             if !session.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 lines.append("> \(session.subtitle)")
             }
             if !session.reviewerTeam.isEmpty {
-                lines.append("点评团队：\(session.reviewerTeam.joined(separator: "、"))")
+                lines.append("参与人：\(session.reviewerTeam.joined(separator: "、"))")
             }
             if idx == 0 && !trimmedNote.isEmpty {
                 let singleLineNote = trimmedNote
@@ -663,32 +728,34 @@ enum MarkdownAgendaParser {
                 lines.append("备忘录：\(singleLineNote)")
             }
             lines.append("")
-            lines.append("| 时间 | 会议室 | 环节 | 讨论 | 进场 | 汇报 | 点评 | 离场 | 主持词 |")
-            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+            let hasActionNotes = session.items.contains { !$0.actionNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if hasActionNotes {
+                lines.append("| 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 | 备忘 |")
+                lines.append("| --- | --- | --- | --- | --- | --- |")
+            } else {
+                lines.append("| 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 |")
+                lines.append("| --- | --- | --- | --- | --- |")
+            }
 
             for item in session.items {
                 let timeStr = item.formattedStartTime
                 let roomStr = escapeCell(item.roomName)
                 let titleStr = escapeCell(item.title)
 
-                var dStr = "-", eStr = "-", rStr = "-", revStr = "-", exStr = "-"
-                if item.phases.count == 1 {
-                    rStr = formatExportDuration(item.phases[0].durationSeconds)
+                let stageStr: String
+                if item.phases.count <= 1 {
+                    stageStr = formatExportDuration(item.phases.first?.durationSeconds ?? 600)
                 } else {
-                    for p in item.phases {
-                        let dur = formatExportDuration(p.durationSeconds)
-                        switch p.kind {
-                        case .discuss: dStr = dur
-                        case .enter:   eStr = dur
-                        case .report, .single, .custom: rStr = dur
-                        case .review:  revStr = dur
-                        case .exit, .flex: exStr = dur
-                        }
-                    }
+                    stageStr = item.phases.map { "\($0.label) \(formatExportDuration($0.durationSeconds))" }.joined(separator: " + ")
                 }
 
                 let scriptStr = formatExportHostScript(for: item)
-                lines.append("| \(timeStr) | \(roomStr) | \(titleStr) | \(dStr) | \(eStr) | \(rStr) | \(revStr) | \(exStr) | \(scriptStr) |")
+                if hasActionNotes {
+                    let noteCell = item.actionNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "-" : escapeCell(item.actionNote)
+                    lines.append("| \(timeStr) | \(roomStr) | \(titleStr) | \(stageStr) | \(scriptStr) | \(noteCell) |")
+                } else {
+                    lines.append("| \(timeStr) | \(roomStr) | \(titleStr) | \(stageStr) | \(scriptStr) |")
+                }
             }
 
             blocks.append(lines.joined(separator: "\n"))

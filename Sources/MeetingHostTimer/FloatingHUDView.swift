@@ -10,6 +10,26 @@ final class HUDLocalState: ObservableObject {
     @Published var editingScriptID: UUID? = nil
     @Published var draftScriptTitle: String = ""
     @Published var draftScriptContent: String = ""
+
+    // Explicit draft + confirm-sync state for HUD Host Script & Action Note
+    @Published var hostScriptDraft: String? = nil
+    @Published var hostScriptDraftKey: String = ""
+    @Published var actionNoteDraft: String? = nil
+    @Published var actionNoteDraftKey: String = ""
+    @Published var justSyncedKind: String? = nil
+
+    // Collapsible & draggable split between Host Script and Action Notes
+    @Published var isHostScriptCollapsed: Bool = false
+    @Published var isActionNoteCollapsed: Bool = false
+    @Published var noteBoxHeight: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "MeetingHostTimer.HUDNoteBoxHeight")
+        return (saved >= 48 && saved <= 420) ? CGFloat(saved) : 112
+    }() {
+        didSet {
+            UserDefaults.standard.set(Double(noteBoxHeight), forKey: "MeetingHostTimer.HUDNoteBoxHeight")
+        }
+    }
+    @Published var dragStartNoteHeight: CGFloat? = nil
 }
 
 struct FloatingHUDView: View {
@@ -20,11 +40,11 @@ struct FloatingHUDView: View {
     var onResizeForMode: (Bool) -> Void
     var onDockHUD: (HUDDockPosition) -> Void
 
-    static let expandedHeight: CGFloat = 320
+    static let expandedHeight: CGFloat = 348
     static let compactHeight: CGFloat = 50
     static let defaultWidth: CGFloat = 436
     static let minWidth: CGFloat = 380
-    static let maxWidth: CGFloat = 720
+    static let maxWidth: CGFloat = 760
 
     private var isDark: Bool {
         engine.hudTheme.isLightText
@@ -209,6 +229,7 @@ struct FloatingHUDView: View {
             currentStageSection
             pipelineStepperSection
             progressBarSection
+            previewBannerSection
             unifiedCueCard
             controlsSection
         }
@@ -525,45 +546,73 @@ struct FloatingHUDView: View {
 
     private var sessionPickerPopoverContent: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("切换会议场次")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.top, 2)
-
-            ForEach(engine.sessions) { session in
-                let isSelected = session.id == engine.activeSessionID
+            HStack {
+                Text(engine.t("切换会议与场次", "Switch Meeting & Session"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.secondary)
+                Spacer()
                 Button(action: {
-                    engine.selectSession(session.id)
+                    let s = engine.addNewMeeting()
+                    engine.selectSession(s.id)
                     localState.showSessionPopover = false
+                    onOpenEditor()
                 }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 12))
-                            .foregroundColor(isSelected ? .accentColor : .secondary.opacity(0.6))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(session.name)
-                                .font(.system(size: 12.5, weight: isSelected ? .bold : .medium))
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
-                            Text(session.subtitle)
-                                .font(.system(size: 10.5))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
-                    .cornerRadius(7)
-                    .contentShape(Rectangle())
+                    Label(engine.t("新会议", "New"), systemImage: "plus")
+                        .font(.system(size: 10.5, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
             }
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(engine.meetingNames, id: \.self) { mName in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(mName)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 6)
+
+                            ForEach(engine.sessions(inMeeting: mName)) { session in
+                                let isSelected = session.id == engine.activeSessionID
+                                Button(action: {
+                                    engine.selectSession(session.id)
+                                    localState.showSessionPopover = false
+                                }) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 12))
+                                            .foregroundColor(isSelected ? .accentColor : .secondary.opacity(0.6))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(session.name)
+                                                .font(.system(size: 12.5, weight: isSelected ? .bold : .medium))
+                                                .foregroundColor(.primary)
+                                                .lineLimit(1)
+                                            Text(session.subtitle)
+                                                .font(.system(size: 10.5))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
+                                    .cornerRadius(7)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
         }
         .padding(10)
-        .frame(width: 270)
+        .frame(width: 280)
     }
 
     // MARK: - Liquid Glass Appearance, Stealth, Opacity & Docking Popover
@@ -852,13 +901,13 @@ struct FloatingHUDView: View {
                     Spacer(minLength: 0)
                 }
                 .frame(height: 20)
-            } else {
-                // Single-phase item or gap: show full reviewer team roster strip (never cuts off names)
+            } else if !engine.currentReviewerDisplayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // Single-phase item or gap: show participant roster strip (only when participants exist)
                 HStack(spacing: 5) {
                     Image(systemName: "person.2.fill")
                         .font(.system(size: 9.5))
                         .foregroundColor(secondaryText.opacity(0.8))
-                    Text("点评：\(engine.currentReviewerDisplayText)")
+                    Text(engine.t("参与人：\(engine.currentReviewerDisplayText)", "Participants: \(engine.currentReviewerDisplayText)"))
                         .font(.system(size: 10.5))
                         .foregroundColor(secondaryText)
                         .lineLimit(1)
@@ -913,17 +962,119 @@ struct FloatingHUDView: View {
         .frame(height: 5)
     }
 
+    @ViewBuilder
+    private var previewBannerSection: some View {
+        if let preview = engine.previewedSessionAndItem {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "eye.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(Color(hex: "#2563EB"))
+
+                    Text(engine.t("预览：\(preview.item.roomName) · \(preview.item.title)", "Preview: \(preview.item.roomName) · \(preview.item.title)"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(primaryText)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Button(action: {
+                        engine.clearHUDPreview()
+                    }) {
+                        Label(engine.t("返回当前", "Back to Live"), systemImage: "arrow.uturn.backward")
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color(hex: "#2563EB"))
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .help(engine.t("返回正在计时的当前环节（计时不受影响）", "Return to the currently timed item"))
+                }
+
+                if preview.item.phases.count > 1 {
+                    HStack(spacing: 4) {
+                        ForEach(Array(preview.item.phases.enumerated()), id: \.element.id) { idx, phase in
+                            let isSelectedPhase = (preview.phaseIndex ?? 0) == idx
+                            Button(action: {
+                                engine.previewInHUD(sessionID: preview.session.id, itemID: preview.item.id, phaseID: phase.id)
+                            }) {
+                                Text("\(phase.label) \(phase.compactDurationText)")
+                                    .font(.system(size: 9.5, weight: isSelectedPhase ? .bold : .medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(isSelectedPhase ? Color(hex: "#2563EB").opacity(isDark ? 0.55 : 0.18) : subtleFill)
+                                    .foregroundColor(isSelectedPhase ? (isDark ? .white : Color(hex: "#1D4ED8")) : secondaryText)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(hex: "#2563EB").opacity(isDark ? 0.22 : 0.11))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color(hex: "#2563EB").opacity(0.45), lineWidth: 0.8)
+            )
+        }
+    }
+
     // MARK: - Unified Tab-Free Host Cue + Inline General Note Card
 
     private var unifiedCueCard: some View {
+        let preview = engine.previewedSessionAndItem
         let info = engine.nextStepInfo
         let teleprompter = engine.liveTeleprompterInfo
-        let isUrgent = info.isUrgentAction
-        let badgeText = teleprompter.isCustom ? teleprompter.title : info.badge
+        let isUrgent = (preview == nil) && info.isUrgentAction
+        let badgeText: String = {
+            if let preview {
+                if let pIdx = preview.phaseIndex, preview.item.phases.indices.contains(pIdx) {
+                    return engine.t("\(preview.item.phases[pIdx].label)主持词", "\(preview.item.phases[pIdx].label) Script")
+                }
+                return engine.t("\(preview.item.title)主持词", "\(preview.item.title) Script")
+            }
+            return teleprompter.isCustom ? teleprompter.title : info.badge
+        }()
+
+        let scriptKey = engine.currentHostScriptEditorKey
+        let savedScript = engine.currentEditableHostScript
+        let currentScriptValue = (localState.hostScriptDraftKey == scriptKey ? localState.hostScriptDraft : nil) ?? savedScript
+        let isScriptDirty = (localState.hostScriptDraftKey == scriptKey && localState.hostScriptDraft != nil && localState.hostScriptDraft != savedScript)
+
+        let noteKey = engine.currentActionNoteEditorKey
+        let savedNote = engine.currentEditableActionNote
+        let currentNoteValue = (localState.actionNoteDraftKey == noteKey ? localState.actionNoteDraft : nil) ?? savedNote
+        let isNoteDirty = (localState.actionNoteDraftKey == noteKey && localState.actionNoteDraft != nil && localState.actionNoteDraft != savedNote)
 
         return VStack(alignment: .leading, spacing: 6) {
-            // Header row: [Badge] [Hint] [Feedback] ... [⋯]
+            // Header row: [Collapse] [Badge] [Sync Controls] ... [A- 14 A+]
             HStack(spacing: 5) {
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        localState.isHostScriptCollapsed.toggle()
+                        if localState.isHostScriptCollapsed && localState.isActionNoteCollapsed {
+                            localState.isActionNoteCollapsed = false
+                        }
+                    }
+                }) {
+                    Image(systemName: localState.isHostScriptCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(secondaryText.opacity(0.85))
+                        .frame(width: 12, height: 12)
+                }
+                .buttonStyle(.plain)
+                .help(engine.t(localState.isHostScriptCollapsed ? "展开主持词" : "折叠主持词", localState.isHostScriptCollapsed ? "Expand Script" : "Collapse Script"))
+
                 Text(badgeText)
                     .font(.system(size: 10, weight: .bold))
                     .padding(.horizontal, 6)
@@ -933,12 +1084,41 @@ struct FloatingHUDView: View {
                     .clipShape(Capsule())
                     .lineLimit(1)
 
-                Text(engine.t("可临场修改", "Editable live"))
-                    .font(.system(size: 9.5))
-                    .foregroundColor(secondaryText.opacity(0.8))
-                    .lineLimit(1)
+                if isScriptDirty {
+                    Button(action: {
+                        engine.updateCurrentHostScript(currentScriptValue)
+                        localState.hostScriptDraft = nil
+                        localState.justSyncedKind = "script"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            if localState.justSyncedKind == "script" { localState.justSyncedKind = nil }
+                        }
+                    }) {
+                        Text(engine.t("确认同步", "Sync"))
+                            .font(.system(size: 9.5, weight: .bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(hex: "#2563EB"))
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
 
-                if let copied = engine.lastCopiedFeedback {
+                    Button(action: {
+                        localState.hostScriptDraft = nil
+                    }) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 9))
+                            .foregroundColor(secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .help(engine.t("放弃未同步修改", "Discard unsynced changes"))
+                } else if localState.justSyncedKind == "script" {
+                    Text(engine.t("✓ 已同步", "✓ Synced"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(Color(hex: "#059669"))
+                        .fixedSize()
+                } else if let copied = engine.lastCopiedFeedback {
                     Text("✓ \(copied)")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundColor(Color(hex: "#059669"))
@@ -985,44 +1165,168 @@ struct FloatingHUDView: View {
                 }
             }
 
-            // Spoken Host Script / Stage Cue (directly editable, auto-saved per sub-phase / item)
-            NativeTextEditor(
-                text: Binding(
-                    get: { engine.currentEditableHostScript },
-                    set: { engine.updateCurrentHostScript($0) }
-                ),
-                fontSize: CGFloat(engine.hudScriptFontSize)
-            )
-            .id(engine.currentHostScriptEditorKey)
-            .frame(minHeight: 46, maxHeight: 130)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(subtleBorder.opacity(0.4), lineWidth: 0.6)
-            )
-
-            // Hairline divider + Directly editable General Note right below (no tabs, stretches when HUD is dragged taller)
-            Rectangle()
-                .fill(subtleBorder.opacity(0.45))
-                .frame(height: 0.7)
-
-            HStack(spacing: 4) {
-                Image(systemName: "note.text")
-                    .font(.system(size: 9))
-                    .foregroundColor(secondaryText.opacity(0.85))
-                Text(engine.t("备忘 / 行动项（临场记录，自动保存）", "Action Notes (auto-saved)"))
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundColor(secondaryText.opacity(0.85))
-                Spacer()
-            }
-
-            NativeTextEditor(text: $engine.generalNoteText, fontSize: CGFloat(engine.hudScriptFontSize))
-                .frame(minHeight: 34, maxHeight: .infinity)
+            // Spoken Host Script / Stage Cue (collapsible; drafted locally, click 确认同步 to persist & sync)
+            if !localState.isHostScriptCollapsed {
+                NativeTextEditor(
+                    text: Binding(
+                        get: { currentScriptValue },
+                        set: { newVal in
+                            localState.hostScriptDraftKey = scriptKey
+                            localState.hostScriptDraft = newVal
+                        }
+                    ),
+                    fontSize: CGFloat(engine.hudScriptFontSize)
+                )
+                .id(scriptKey)
+                .frame(minHeight: 54, maxHeight: .infinity)
+                .layoutPriority(2)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(subtleBorder.opacity(0.4), lineWidth: 0.6)
+                        .strokeBorder(isScriptDirty ? Color(hex: "#2563EB").opacity(0.65) : subtleBorder.opacity(0.4), lineWidth: isScriptDirty ? 1.0 : 0.6)
                 )
+            }
+
+            // Native AppKit draggable split handle (overrides mouseDownCanMoveWindow so the panel doesn't hijack drags)
+            if !localState.isHostScriptCollapsed && !localState.isActionNoteCollapsed {
+                ZStack {
+                    Rectangle()
+                        .fill(subtleBorder.opacity(0.4))
+                        .frame(height: 0.7)
+                    Capsule()
+                        .fill(secondaryText.opacity(0.42))
+                        .frame(width: 36, height: 3.5)
+                    VerticalSplitDragHandle(
+                        onDragStart: {
+                            localState.dragStartNoteHeight = localState.noteBoxHeight
+                        },
+                        onDragDeltaY: { deltaY in
+                            // In macOS screen coordinates, dragging UP gives positive deltaY -> grow lower note box
+                            let base = localState.dragStartNoteHeight ?? localState.noteBoxHeight
+                            localState.noteBoxHeight = min(460, max(48, base + deltaY))
+                        },
+                        onDragEnd: {
+                            localState.dragStartNoteHeight = nil
+                        },
+                        onDoubleClick: {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                localState.noteBoxHeight = 112
+                            }
+                        }
+                    )
+                }
+                .frame(height: 12)
+                .help(engine.t("上下拖动调节主持词与备忘高度（双击还原）", "Drag vertically to resize Script / Notes (double-click to reset)"))
+            } else {
+                Rectangle()
+                    .fill(subtleBorder.opacity(0.45))
+                    .frame(height: 0.7)
+            }
+
+            HStack(spacing: 5) {
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        localState.isActionNoteCollapsed.toggle()
+                        if localState.isActionNoteCollapsed && localState.isHostScriptCollapsed {
+                            localState.isHostScriptCollapsed = false
+                        }
+                    }
+                }) {
+                    Image(systemName: localState.isActionNoteCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(secondaryText.opacity(0.85))
+                        .frame(width: 12, height: 12)
+                }
+                .buttonStyle(.plain)
+                .help(engine.t(localState.isActionNoteCollapsed ? "展开备忘" : "折叠备忘", localState.isActionNoteCollapsed ? "Expand Notes" : "Collapse Notes"))
+
+                Image(systemName: "note.text")
+                    .font(.system(size: 9))
+                    .foregroundColor(secondaryText.opacity(0.85))
+                Text(engine.t("本环节备忘 / 行动项", "Item Notes / Actions"))
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(secondaryText.opacity(0.85))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if isNoteDirty {
+                    Button(action: {
+                        localState.actionNoteDraft = nil
+                    }) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 9))
+                            .foregroundColor(secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .help(engine.t("放弃未同步修改", "Discard unsynced changes"))
+
+                    Button(action: {
+                        engine.updateCurrentActionNote(currentNoteValue)
+                        localState.actionNoteDraft = nil
+                        localState.justSyncedKind = "note"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            if localState.justSyncedKind == "note" { localState.justSyncedKind = nil }
+                        }
+                    }) {
+                        Text(engine.t("确认同步", "Sync"))
+                            .font(.system(size: 9.5, weight: .bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(hex: "#2563EB"))
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                } else if localState.justSyncedKind == "note" {
+                    Text(engine.t("✓ 已同步", "✓ Synced"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(Color(hex: "#059669"))
+                        .fixedSize()
+                }
+            }
+
+            if !localState.isActionNoteCollapsed {
+                if localState.isHostScriptCollapsed {
+                    NativeTextEditor(
+                        text: Binding(
+                            get: { currentNoteValue },
+                            set: { newVal in
+                                localState.actionNoteDraftKey = noteKey
+                                localState.actionNoteDraft = newVal
+                            }
+                        ),
+                        fontSize: CGFloat(engine.hudScriptFontSize)
+                    )
+                    .id(noteKey)
+                    .frame(minHeight: 60, maxHeight: .infinity)
+                    .layoutPriority(2)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(isNoteDirty ? Color(hex: "#2563EB").opacity(0.65) : subtleBorder.opacity(0.4), lineWidth: isNoteDirty ? 1.0 : 0.6)
+                    )
+                } else {
+                    NativeTextEditor(
+                        text: Binding(
+                            get: { currentNoteValue },
+                            set: { newVal in
+                                localState.actionNoteDraftKey = noteKey
+                                localState.actionNoteDraft = newVal
+                            }
+                        ),
+                        fontSize: CGFloat(engine.hudScriptFontSize)
+                    )
+                    .id(noteKey)
+                    .frame(height: localState.noteBoxHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(isNoteDirty ? Color(hex: "#2563EB").opacity(0.65) : subtleBorder.opacity(0.4), lineWidth: isNoteDirty ? 1.0 : 0.6)
+                    )
+                }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -1034,6 +1338,16 @@ struct FloatingHUDView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(isUrgent ? Color(hex: "#F97316").opacity(0.55) : subtleBorder.opacity(0.5), lineWidth: 0.8)
         )
+        .onChange(of: scriptKey) { _ in
+            if localState.hostScriptDraftKey != scriptKey {
+                localState.hostScriptDraft = nil
+            }
+        }
+        .onChange(of: noteKey) { _ in
+            if localState.actionNoteDraftKey != noteKey {
+                localState.actionNoteDraft = nil
+            }
+        }
     }
 
     private var controlsSection: some View {
@@ -1183,6 +1497,121 @@ struct FloatingHUDView: View {
         case 1: engine.speedMultiplier = 5
         case 5: engine.speedMultiplier = 10
         default: engine.speedMultiplier = 1
+        }
+    }
+}
+
+/// Native AppKit drag handle that opts out of `isMovableByWindowBackground`
+/// so dragging vertically resizes the split smoothly inside the floating HUD panel.
+private struct VerticalSplitDragHandle: NSViewRepresentable {
+    var onDragStart: () -> Void
+    var onDragDeltaY: (CGFloat) -> Void
+    var onDragEnd: () -> Void
+    var onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> SplitDragNSView {
+        let view = SplitDragNSView()
+        view.onDragStart = onDragStart
+        view.onDragDeltaY = onDragDeltaY
+        view.onDragEnd = onDragEnd
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: SplitDragNSView, context: Context) {
+        nsView.onDragStart = onDragStart
+        nsView.onDragDeltaY = onDragDeltaY
+        nsView.onDragEnd = onDragEnd
+        nsView.onDoubleClick = onDoubleClick
+    }
+
+    final class SplitDragNSView: NSView {
+        var onDragStart: (() -> Void)?
+        var onDragDeltaY: ((CGFloat) -> Void)?
+        var onDragEnd: (() -> Void)?
+        var onDoubleClick: (() -> Void)?
+        private var trackingAreaRef: NSTrackingArea?
+        private var isHovering = false {
+            didSet { needsDisplay = true }
+        }
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let existing = trackingAreaRef {
+                removeTrackingArea(existing)
+            }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingAreaRef = area
+        }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeUpDown)
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            NSCursor.resizeUpDown.set()
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            isHovering = true
+            NSCursor.resizeUpDown.set()
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            isHovering = false
+            NSCursor.arrow.set()
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard isHovering else { return }
+            let pillWidth: CGFloat = 46
+            let pillHeight: CGFloat = 4
+            let rect = NSRect(
+                x: (bounds.width - pillWidth) / 2,
+                y: (bounds.height - pillHeight) / 2,
+                width: pillWidth,
+                height: pillHeight
+            )
+            NSColor.controlAccentColor.withAlphaComponent(0.85).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                onDoubleClick?()
+                return
+            }
+            let startY = NSEvent.mouseLocation.y
+            onDragStart?()
+            NSCursor.resizeUpDown.set()
+
+            guard let win = self.window else { return }
+            let wasMovable = win.isMovableByWindowBackground
+            win.isMovableByWindowBackground = false
+            defer {
+                win.isMovableByWindowBackground = wasMovable
+                onDragEnd?()
+            }
+
+            while let next = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                if next.type == .leftMouseUp {
+                    break
+                }
+                NSCursor.resizeUpDown.set()
+                let deltaY = NSEvent.mouseLocation.y - startY
+                onDragDeltaY?(deltaY)
+            }
         }
     }
 }

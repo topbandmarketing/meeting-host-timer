@@ -133,6 +133,12 @@ struct NextStepInfo: Equatable {
     let isUrgentAction: Bool   // True when guest needs to enter/exit room right now or immediately next
 }
 
+struct HUDPreviewTarget: Equatable {
+    let sessionID: UUID
+    let itemID: UUID
+    let phaseID: UUID?
+}
+
 final class TimerEngine: ObservableObject {
     @Published var sessions: [MeetingSession] = []
     @Published var activeSessionID: UUID = UUID()
@@ -158,6 +164,9 @@ final class TimerEngine: ObservableObject {
     // Transient visual feedback
     @Published var phaseFlashActive: Bool = false
     @Published var lastCopiedFeedback: String? = nil
+    @Published var lastHUDEditTick: Int = 0
+    /// Non-nil when user previews another agenda item in the HUD without interrupting the active timer
+    @Published var hudPreviewTarget: HUDPreviewTarget? = nil
 
     // Custom host scripts & general notes (persisted in notes.json)
     @Published var customScripts: [CustomHostScript] = []
@@ -351,6 +360,21 @@ final class TimerEngine: ObservableObject {
            let decoded = try? JSONDecoder().decode([MeetingSession].self, from: data),
            !decoded.isEmpty {
             sessions = decoded
+            // Auto-assign demo sessions with empty meetingName to the Demo group
+            let demoNames: Set<String> = [
+                "产品评审会 · 线上示例", "团队周会 · 同步示例",
+                "Product Review · Online Demo", "Weekly Team Sync · Demo"
+            ]
+            var migratedMeetingName = false
+            for idx in sessions.indices where sessions[idx].meetingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if demoNames.contains(sessions[idx].name) {
+                    sessions[idx].meetingName = sessions[idx].name.contains("Demo") ? "Demo Meetings" : "示例会议"
+                    migratedMeetingName = true
+                }
+            }
+            if migratedMeetingName {
+                saveSessions()
+            }
             if migratePresetsIfNeeded {
                 let savedVersion = UserDefaults.standard.integer(forKey: presetVersionKey)
                 if savedVersion < PresetSchedules.currentPresetVersion {
@@ -570,21 +594,25 @@ final class TimerEngine: ObservableObject {
 
         let item = slot.agendaItem
 
-        // Priority 1: Sub-phase custom hint/script
+        // Priority 1 & 2: Unified script resolution for single-phase vs multi-phase items
         if case .phase(_, _, _, let phase) = slot.kind {
             let phaseCustom = phase.customNextHint.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !phaseCustom.isEmpty {
-                let badge = language == .en ? "\(phase.label) Script" : "\(phase.label)主持词"
-                return (badge, phaseCustom, true)
-            }
-            // Priority 2: Item-level hostScript applies to single-phase items (e.g. 开场/总结)
-            // or the main 汇报 sub-phase; other sub-phases dynamically switch to stage-specific cues.
             let customItemScript = item.hostScript.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !customItemScript.isEmpty && (item.phases.count <= 1 || phase.kind == .report || phase.kind == .single) {
-                let title = item.phases.count <= 1
-                    ? (language == .en ? "\(phase.label) Script" : "\(phase.label)主持词")
-                    : t("汇报主持词", "Presentation Script")
-                return (title, customItemScript, true)
+
+            if item.phases.count <= 1 {
+                let effective = !customItemScript.isEmpty ? customItemScript : phaseCustom
+                if !effective.isEmpty {
+                    let badge = language == .en ? "\(phase.label) Script" : "\(phase.label)主持词"
+                    return (badge, effective, true)
+                }
+            } else {
+                if !phaseCustom.isEmpty {
+                    let badge = language == .en ? "\(phase.label) Script" : "\(phase.label)主持词"
+                    return (badge, phaseCustom, true)
+                }
+                if !customItemScript.isEmpty && (phase.kind == .report || phase.kind == .single) {
+                    return (t("汇报主持词", "Presentation Script"), customItemScript, true)
+                }
             }
         } else {
             let customItemScript = item.hostScript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -691,23 +719,137 @@ final class TimerEngine: ObservableObject {
         return 0
     }
 
+    /// The actual running/current item ID on the active timer timeline (ignoring HUD preview)
+    var liveRunningItemID: UUID? {
+        guard let idx = activeHostScriptItemIndex, activeSession.items.indices.contains(idx) else { return nil }
+        return activeSession.items[idx].id
+    }
+
+    /// Resolved preview target when inspecting another item in the HUD without interrupting the active timer
+    var previewedSessionAndItem: (session: MeetingSession, sessionIndex: Int, item: AgendaItem, itemIndex: Int, phaseIndex: Int?)? {
+        guard let target = hudPreviewTarget,
+              let sIdx = sessions.firstIndex(where: { $0.id == target.sessionID }),
+              let iIdx = sessions[sIdx].items.firstIndex(where: { $0.id == target.itemID }) else {
+            return nil
+        }
+        let session = sessions[sIdx]
+        let item = session.items[iIdx]
+        let resolvedPhaseIdx: Int?
+        if item.phases.count > 1 {
+            if let pid = target.phaseID, let pIdx = item.phases.firstIndex(where: { $0.id == pid }) {
+                resolvedPhaseIdx = pIdx
+            } else {
+                resolvedPhaseIdx = 0
+            }
+        } else {
+            resolvedPhaseIdx = nil
+        }
+        return (session, sIdx, item, iIdx, resolvedPhaseIdx)
+    }
+
+    var isPreviewingOtherItem: Bool {
+        previewedSessionAndItem != nil
+    }
+
+    /// Preview an item (or sub-phase) in the Floating HUD without interrupting the running countdown timer.
+    func previewInHUD(sessionID: UUID, itemID: UUID, phaseID: UUID? = nil) {
+        if sessionID == activeSessionID && itemID == liveRunningItemID {
+            if let slot = currentSlot, case .phase(_, let pIdx, let item, _) = slot.kind {
+                if phaseID == nil || (item.phases.indices.contains(pIdx) && item.phases[pIdx].id == phaseID) {
+                    hudPreviewTarget = nil
+                    return
+                }
+            } else if phaseID == nil {
+                hudPreviewTarget = nil
+                return
+            }
+        }
+        hudPreviewTarget = HUDPreviewTarget(sessionID: sessionID, itemID: itemID, phaseID: phaseID)
+    }
+
+    func clearHUDPreview() {
+        hudPreviewTarget = nil
+    }
+
+    var activeHostScriptItemID: UUID? {
+        if let preview = previewedSessionAndItem {
+            return preview.item.id
+        }
+        return liveRunningItemID
+    }
+
+    var activeHostScriptSessionID: UUID {
+        if let preview = previewedSessionAndItem {
+            return preview.session.id
+        }
+        return activeSessionID
+    }
+
     var currentHostScriptEditorKey: String {
+        if let preview = previewedSessionAndItem {
+            let phaseKey = preview.phaseIndex.map { preview.item.phases[$0].id.uuidString } ?? "single"
+            return "preview-\(preview.session.id.uuidString)-\(preview.item.id.uuidString)-\(phaseKey)"
+        }
         let slotKey = currentSlot?.id ?? "idle-\(activeHostScriptItemIndex ?? -1)"
         return "\(activeSessionID.uuidString)-\(slotKey)"
     }
 
+    var currentActionNoteEditorKey: String {
+        if let preview = previewedSessionAndItem {
+            return "preview-note-\(preview.session.id.uuidString)-\(preview.item.id.uuidString)"
+        }
+        let itemKey: String
+        if let idx = activeHostScriptItemIndex, activeSession.items.indices.contains(idx) {
+            itemKey = activeSession.items[idx].id.uuidString
+        } else {
+            itemKey = "none"
+        }
+        return "note-\(activeSessionID.uuidString)-\(itemKey)"
+    }
+
     var currentEditableHostScript: String {
+        if let preview = previewedSessionAndItem {
+            let item = preview.item
+            if let pIdx = preview.phaseIndex, item.phases.indices.contains(pIdx), item.phases.count > 1 {
+                let phase = item.phases[pIdx]
+                if !phase.customNextHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return phase.customNextHint
+                }
+                if (phase.kind == .report || phase.kind == .single) &&
+                   !item.hostScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return item.hostScript
+                }
+                return ""
+            } else {
+                if !item.hostScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return item.hostScript
+                }
+                if let firstHint = item.phases.first?.customNextHint,
+                   !firstHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return firstHint
+                }
+                return ""
+            }
+        }
         if let slot = currentSlot,
            case .phase(let itemIdx, let phaseIdx, _, _) = slot.kind,
            activeSession.items.indices.contains(itemIdx),
            activeSession.items[itemIdx].phases.indices.contains(phaseIdx) {
             let item = activeSession.items[itemIdx]
             let phase = item.phases[phaseIdx]
-            if !phase.customNextHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return phase.customNextHint
-            }
-            if item.phases.count <= 1 || phase.kind == .report || phase.kind == .single {
+            if item.phases.count <= 1 {
                 if !item.hostScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return item.hostScript
+                }
+                if !phase.customNextHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return phase.customNextHint
+                }
+            } else {
+                if !phase.customNextHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return phase.customNextHint
+                }
+                if (phase.kind == .report || phase.kind == .single) &&
+                   !item.hostScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return item.hostScript
                 }
             }
@@ -723,9 +865,39 @@ final class TimerEngine: ObservableObject {
     }
 
     func updateCurrentHostScript(_ newText: String) {
+        if let preview = previewedSessionAndItem {
+            let sIdx = preview.sessionIndex
+            let iIdx = preview.itemIndex
+            if let pIdx = preview.phaseIndex,
+               sessions[sIdx].items[iIdx].phases.indices.contains(pIdx),
+               sessions[sIdx].items[iIdx].phases.count > 1 {
+                if sessions[sIdx].items[iIdx].phases[pIdx].customNextHint != newText {
+                    sessions[sIdx].items[iIdx].phases[pIdx].customNextHint = newText
+                    lastHUDEditTick += 1
+                    saveSessions()
+                }
+                return
+            }
+            var changed = false
+            if sessions[sIdx].items[iIdx].hostScript != newText {
+                sessions[sIdx].items[iIdx].hostScript = newText
+                changed = true
+            }
+            if sessions[sIdx].items[iIdx].phases.count == 1,
+               !sessions[sIdx].items[iIdx].phases[0].customNextHint.isEmpty {
+                sessions[sIdx].items[iIdx].phases[0].customNextHint = ""
+                changed = true
+            }
+            if changed {
+                lastHUDEditTick += 1
+                saveSessions()
+            }
+            return
+        }
+
         guard let sIdx = sessions.firstIndex(where: { $0.id == activeSessionID }) else { return }
 
-        // If currently inside a multi-step sub-phase, save edits to that specific sub-phase so each sub-phase keeps its own script
+        // Multi-phase item: save edits to the active sub-phase so each sub-phase keeps its own script
         if let slot = currentSlot,
            case .phase(let itemIdx, let phaseIdx, _, _) = slot.kind,
            sessions[sIdx].items.indices.contains(itemIdx),
@@ -733,17 +905,66 @@ final class TimerEngine: ObservableObject {
            sessions[sIdx].items[itemIdx].phases.count > 1 {
             if sessions[sIdx].items[itemIdx].phases[phaseIdx].customNextHint != newText {
                 sessions[sIdx].items[itemIdx].phases[phaseIdx].customNextHint = newText
+                lastHUDEditTick += 1
                 saveSessions()
             }
             return
         }
 
+        // Single-phase item or gap: save to item.hostScript and clear legacy phase[0].customNextHint to avoid conflicts
         guard let iIdx = activeHostScriptItemIndex,
               sessions[sIdx].items.indices.contains(iIdx) else {
             return
         }
+        var changed = false
         if sessions[sIdx].items[iIdx].hostScript != newText {
             sessions[sIdx].items[iIdx].hostScript = newText
+            changed = true
+        }
+        if sessions[sIdx].items[iIdx].phases.count == 1,
+           !sessions[sIdx].items[iIdx].phases[0].customNextHint.isEmpty {
+            sessions[sIdx].items[iIdx].phases[0].customNextHint = ""
+            changed = true
+        }
+        if changed {
+            lastHUDEditTick += 1
+            saveSessions()
+        }
+    }
+
+    var currentEditableActionNote: String {
+        if let preview = previewedSessionAndItem {
+            return preview.item.actionNote
+        }
+        guard let idx = activeHostScriptItemIndex,
+              activeSession.items.indices.contains(idx) else {
+            return generalNoteText
+        }
+        return activeSession.items[idx].actionNote
+    }
+
+    func updateCurrentActionNote(_ newText: String) {
+        if let preview = previewedSessionAndItem {
+            let sIdx = preview.sessionIndex
+            let iIdx = preview.itemIndex
+            if sessions[sIdx].items[iIdx].actionNote != newText {
+                sessions[sIdx].items[iIdx].actionNote = newText
+                lastHUDEditTick += 1
+                saveSessions()
+            }
+            return
+        }
+        guard let sIdx = sessions.firstIndex(where: { $0.id == activeSessionID }),
+              let iIdx = activeHostScriptItemIndex,
+              sessions[sIdx].items.indices.contains(iIdx) else {
+            if generalNoteText != newText {
+                generalNoteText = newText
+            }
+            return
+        }
+        if sessions[sIdx].items[iIdx].actionNote != newText {
+            sessions[sIdx].items[iIdx].actionNote = newText
+            lastHUDEditTick += 1
             saveSessions()
         }
     }
@@ -1050,6 +1271,7 @@ final class TimerEngine: ObservableObject {
 
     func selectSession(_ id: UUID) {
         guard sessions.contains(where: { $0.id == id }) else { return }
+        hudPreviewTarget = nil
         activeSessionID = id
         isRunning = false
         hasStarted = false
@@ -1075,6 +1297,7 @@ final class TimerEngine: ObservableObject {
 
     /// Sync immediately to real wall clock (auto-switches to an active/upcoming session if current one already ended)
     func startLiveSync() {
+        hudPreviewTarget = nil
         isRehearsalMode = false
         speedMultiplier = 1
         isFinished = false
@@ -1130,6 +1353,7 @@ final class TimerEngine: ObservableObject {
 
     /// Start rehearsal from slot 0 (or any chosen item index)
     func startFromItem(itemIndex: Int, rehearsal: Bool = true) {
+        hudPreviewTarget = nil
         let slots = timelineSlots
         if let slotIdx = slots.firstIndex(where: {
             if case .phase(let idx, let pIdx, _, _) = $0.kind {
@@ -1149,6 +1373,7 @@ final class TimerEngine: ObservableObject {
 
     /// Jump directly to a specific sub-phase inside an item (used by 5-step pipeline stepper clicks)
     func jumpToPhase(itemIndex: Int, phaseIndex: Int) {
+        hudPreviewTarget = nil
         let slots = timelineSlots
         if let slotIdx = slots.firstIndex(where: {
             if case .phase(let idx, let pIdx, _, _) = $0.kind {
@@ -1199,6 +1424,7 @@ final class TimerEngine: ObservableObject {
     }
 
     func nextStage() {
+        hudPreviewTarget = nil
         if preStartSeconds != nil {
             preStartSeconds = nil
             jumpToSlot(0, playSound: true)
@@ -1216,6 +1442,7 @@ final class TimerEngine: ObservableObject {
     }
 
     func previousStage() {
+        hudPreviewTarget = nil
         if isFinished {
             isFinished = false
             let lastIdx = max(0, timelineSlots.count - 1)
@@ -1322,7 +1549,110 @@ final class TimerEngine: ObservableObject {
         return (comps.hour ?? 0) * 3600 + (comps.minute ?? 0) * 60 + (comps.second ?? 0)
     }
 
-    // MARK: - Session CRUD & Import/Export
+    // MARK: - Meeting & Session CRUD & Import/Export
+
+    var meetingNames: [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for s in sessions {
+            let m = s.resolvedMeetingName
+            if !seen.contains(m) {
+                seen.insert(m)
+                result.append(m)
+            }
+        }
+        return result
+    }
+
+    func sessions(inMeeting meetingName: String) -> [MeetingSession] {
+        sessions.filter { $0.resolvedMeetingName == meetingName }
+    }
+
+    func addNewMeeting(name: String? = nil, firstSessionName: String? = nil) -> MeetingSession {
+        let baseName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let meetingTitle: String = {
+            if let b = baseName, !b.isEmpty { return b }
+            var idx = meetingNames.count + 1
+            var candidate = t("新会议 \(idx)", "New Meeting \(idx)")
+            while meetingNames.contains(candidate) {
+                idx += 1
+                candidate = t("新会议 \(idx)", "New Meeting \(idx)")
+            }
+            return candidate
+        }()
+        let sessionTitle = firstSessionName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? firstSessionName!
+            : t("主会场 / 第一场", "Session 1")
+        let newSession = MeetingSession(
+            meetingName: meetingTitle,
+            name: sessionTitle,
+            subtitle: t("自定义议程", "Custom Agenda"),
+            reviewerTeam: [],
+            items: [
+                AgendaItem(
+                    roomName: t("主会场", "Main"),
+                    roomShortName: t("主", "M"),
+                    roomColorHex: "#059669",
+                    title: t("开场 / 议题 1", "Opening / Topic 1"),
+                    plannedStartMinutes: 9 * 60,
+                    phases: [
+                        SubPhase(kind: .single, label: t("开场", "Opening"), durationSeconds: 300, warningLeadSeconds: 60)
+                    ]
+                )
+            ]
+        )
+        sessions.append(newSession)
+        saveSessions()
+        return newSession
+    }
+
+    func addNewSession(toMeeting meetingName: String? = nil) -> MeetingSession {
+        let targetMeeting = meetingName ?? activeSession.resolvedMeetingName
+        let countInMeeting = sessions(inMeeting: targetMeeting).count
+        let newSession = MeetingSession(
+            meetingName: targetMeeting,
+            name: t("场次 \(countInMeeting + 1)", "Session \(countInMeeting + 1)"),
+            subtitle: t("自定义议程", "Custom Agenda"),
+            reviewerTeam: [],
+            items: [
+                AgendaItem(
+                    roomName: t("主会场", "Main"),
+                    roomShortName: t("主", "M"),
+                    roomColorHex: "#059669",
+                    title: t("议题 1", "Topic 1"),
+                    plannedStartMinutes: 9 * 60,
+                    phases: [
+                        SubPhase(kind: .single, label: t("环节", "Stage"), durationSeconds: 600, warningLeadSeconds: 60)
+                    ]
+                )
+            ]
+        )
+        sessions.append(newSession)
+        saveSessions()
+        return newSession
+    }
+
+    func renameMeeting(from oldName: String, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != oldName else { return }
+        for idx in sessions.indices where sessions[idx].resolvedMeetingName == oldName {
+            sessions[idx].meetingName = trimmed
+        }
+        saveSessions()
+    }
+
+    func deleteMeeting(named meetingName: String) {
+        let remaining = sessions.filter { $0.resolvedMeetingName != meetingName }
+        if remaining.isEmpty {
+            return
+        }
+        sessions = remaining
+        if !sessions.contains(where: { $0.id == activeSessionID }), let first = sessions.first {
+            activeSessionID = first.id
+            prepareFirstSlot()
+        }
+        saveSessions()
+    }
 
     func updateSession(_ updated: MeetingSession) {
         if let idx = sessions.firstIndex(where: { $0.id == updated.id }) {
@@ -1335,33 +1665,6 @@ final class TimerEngine: ObservableObject {
                 }
             }
         }
-    }
-
-    func addNewSession() -> MeetingSession {
-        let newSession = MeetingSession(
-            name: "新场次 \(sessions.count + 1)",
-            subtitle: "自定义议程 · 5步流水线",
-            reviewerTeam: PresetSchedules.defaultReviewerTeam,
-            items: [
-                AgendaItem(
-                    roomName: "A会议室",
-                    roomShortName: "A",
-                    roomColorHex: "#2563EB",
-                    title: "第一环节",
-                    plannedStartMinutes: 9 * 60,
-                    phases: PresetSchedules.makeFiveStepPhases(
-                        discussSec: 60,
-                        enterSec: 30,
-                        reportSec: 180,
-                        reviewSec: 300,
-                        exitSec: 30
-                    )
-                )
-            ]
-        )
-        sessions.append(newSession)
-        saveSessions()
-        return newSession
     }
 
     func duplicateSession(_ session: MeetingSession) -> MeetingSession {

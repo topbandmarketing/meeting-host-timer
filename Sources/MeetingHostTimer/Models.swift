@@ -124,12 +124,13 @@ struct AgendaItem: Identifiable, Codable, Equatable, Hashable {
     var phases: [SubPhase]
     var reviewers: [String] = []
     var hostScript: String = ""
+    var actionNote: String = ""
     var customExitNote: String = ""
     var customEnterNote: String = ""
 
     enum CodingKeys: String, CodingKey {
         case id, roomName, roomShortName, roomColorHex, title
-        case plannedStartMinutes, phases, reviewers, hostScript, customExitNote, customEnterNote
+        case plannedStartMinutes, phases, reviewers, hostScript, actionNote, customExitNote, customEnterNote
     }
 
     init(
@@ -142,6 +143,7 @@ struct AgendaItem: Identifiable, Codable, Equatable, Hashable {
         phases: [SubPhase],
         reviewers: [String] = [],
         hostScript: String = "",
+        actionNote: String = "",
         customExitNote: String = "",
         customEnterNote: String = ""
     ) {
@@ -154,6 +156,7 @@ struct AgendaItem: Identifiable, Codable, Equatable, Hashable {
         self.phases = phases
         self.reviewers = reviewers
         self.hostScript = hostScript
+        self.actionNote = actionNote
         self.customExitNote = customExitNote
         self.customEnterNote = customEnterNote
     }
@@ -169,6 +172,7 @@ struct AgendaItem: Identifiable, Codable, Equatable, Hashable {
         self.phases = try c.decode([SubPhase].self, forKey: .phases)
         self.reviewers = try c.decodeIfPresent([String].self, forKey: .reviewers) ?? []
         self.hostScript = try c.decodeIfPresent(String.self, forKey: .hostScript) ?? ""
+        self.actionNote = try c.decodeIfPresent(String.self, forKey: .actionNote) ?? ""
         self.customExitNote = try c.decodeIfPresent(String.self, forKey: .customExitNote) ?? ""
         self.customEnterNote = try c.decodeIfPresent(String.self, forKey: .customEnterNote) ?? ""
     }
@@ -212,23 +216,26 @@ struct AgendaItem: Identifiable, Codable, Equatable, Hashable {
 
 struct MeetingSession: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
+    var meetingName: String = ""
     var name: String
     var subtitle: String
     var reviewerTeam: [String] = []
     var items: [AgendaItem]
 
     enum CodingKeys: String, CodingKey {
-        case id, name, subtitle, reviewerTeam, items
+        case id, meetingName, name, subtitle, reviewerTeam, items
     }
 
     init(
         id: UUID = UUID(),
+        meetingName: String = "",
         name: String,
         subtitle: String,
         reviewerTeam: [String] = [],
         items: [AgendaItem]
     ) {
         self.id = id
+        self.meetingName = meetingName
         self.name = name
         self.subtitle = subtitle
         self.reviewerTeam = reviewerTeam
@@ -238,10 +245,16 @@ struct MeetingSession: Identifiable, Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.meetingName = try c.decodeIfPresent(String.self, forKey: .meetingName) ?? ""
         self.name = try c.decode(String.self, forKey: .name)
         self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
         self.reviewerTeam = try c.decodeIfPresent([String].self, forKey: .reviewerTeam) ?? []
         self.items = try c.decode([AgendaItem].self, forKey: .items)
+    }
+
+    var resolvedMeetingName: String {
+        let trimmed = meetingName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "我的会议" : trimmed
     }
 
     func effectiveReviewers(for item: AgendaItem) -> [String] {

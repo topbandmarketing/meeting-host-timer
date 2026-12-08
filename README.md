@@ -9,9 +9,9 @@
 ![Universal Binary](https://img.shields.io/badge/Arch-arm64%20%2B%20x86__64-059669)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-Native-F05138?logo=swift&logoColor=white)
 ![Bilingual](https://img.shields.io/badge/UI-中文%20%2F%20English-8B5CF6)
-![Release](https://img.shields.io/badge/Release-v2.2.0-6366F1)
+![Release](https://img.shields.io/badge/Release-v2.3.0-6366F1)
 
-[简体中文](#简体中文) · [English](#english) · [下载 v2.2.0 / Download](https://github.com/topbandmarketing/meeting-host-timer/releases/latest)
+[简体中文](#简体中文) · [English](#english) · [下载 v2.3.0 / Download](https://github.com/topbandmarketing/meeting-host-timer/releases/latest)
 
 </div>
 
@@ -29,19 +29,18 @@
 
 ### 核心功能
 
-- **灵活的多阶段 / 单段流程控时**：每个环节支持单段倒计时或自定义拆分为多个子阶段（如汇报、问答、点评、换场等）；顶部进度条可点击跳转，到点分阶段响铃与边框高亮提醒。
-- **悬浮窗内直接编辑主持词与备忘**：
-  - **主持词区**随环节与子阶段自动切换，点击即可临场改字，并按子阶段实时自动保存；
-  - **备忘 / 行动项区**紧贴下方，随时记录待办、会议室号或临时调整，重启 App 后依然保留；
-  - **一键调字号**（`A-` / `A+`，`10–22 pt`），直接放在主持词栏右上角。
-- **多场次 Markdown 一键导入与无损导出**：
-  - 支持从剪贴板或 `.md` / `.json` 文件一次导入单个或多个场次（按一级标题 `# 场次名称` 自动拆分），支持「覆盖同名场次」原地更新；
-  - 编辑器左下角支持「导出 Markdown…」（导出全部场次 `.md`、当前场次 `.md` 或复制到剪贴板）；
-  - 内置一键复制 **Agent 转换 Prompt**，将任意原始日程、表格或截图交给 AI 助手即可生成标准 Markdown 粘贴导入。
+- **清晰的四层结构（`会议 → 会议场次 → 环节 → 子环节`）**：左侧会议栏支持一键收起/展开，顶部面包屑随时切换或新建会议与场次，通用「参与人」字段适配各类会议场景。
+- **不打断计时的环节预览 + 一键返回**：在大编辑器点击任意环节，悬浮窗即时预览该环节主持词与备忘，同时顶部倒计时继续精准走秒不受影响；点击「返回当前」一键回到正在计时的环节。
+- **悬浮窗与编辑器双向「确认同步」+ 可拖动/折叠分栏**：
+  - **主持词区**与**本环节备忘 / 行动项区**按环节与子阶段 1:1 对应，支持长文本自由滚动，修改后点击「确认同步」即可双向生效；
+  - 悬浮窗内主持词与备忘录之间支持**上下拖动调节高度**（双击还原）以及**各自一键折叠/展开**，并支持 `A-` / `A+`（`10–22 pt`）即时调字号。
+- **四层 Markdown 一键导入与无损导出**：
+  - 支持 `# 会议名称` + `## 场次名称` 四层格式（同时兼容旧版 `# 场次名称`）及可选 `备忘` 列，一次导入多个场次并归到同一会议下；
+  - 内置一键复制最新版 **Agent 转换 Prompt**，将任意原始日程、Excel 或截图交给 AI 助手即可生成标准 Markdown 粘贴导入。
 - **专为共享屏幕设计的悬浮窗控制**：
-  - **录屏 / 共享屏幕隐身**（调用原生 `NSWindow.sharingType = .none`），在飞书、Zoom、腾讯会议、Teams 共享屏幕与录屏中均不可见；
-  - **中英双语界面**：默认自动跟随 macOS 系统语言，也可在外观面板或编辑器左下角一键切换 `中文 / English`；
-  - **液态玻璃悬浮窗**：支持 `15%–100%` 不透明度调节、4 套玻璃风格、折叠单行精简条、顶部左 / 中 / 右快捷停靠，以及 `1x / 5x / 10x` 倍速演练。
+  - **录屏 / 共享屏幕隐身**（`NSWindow.sharingType = .none`），在飞书、Zoom、腾讯会议、Teams 共享屏幕与录屏中均不可见；
+  - **中英双语界面**：默认跟随 macOS 系统语言，支持一键切换 `中文 / English`；
+  - **液态玻璃悬浮窗**：`15%–100%` 不透明度调节、4 套玻璃风格、折叠单行精简条、顶部左 / 中 / 右停靠，以及 `1x / 5x / 10x` 倍速演练。
 
 ### 议程定制编辑器
 
@@ -51,7 +50,7 @@
 
 ### 快速开始
 
-1. 前往 [Releases](https://github.com/topbandmarketing/meeting-host-timer/releases/latest) 下载 `主持计时_v2.2.0.zip`，解压后将 `主持计时.app` 拖入 `/Applications`。
+1. 前往 [Releases](https://github.com/topbandmarketing/meeting-host-timer/releases/latest) 下载 `主持计时_v2.3.0.zip`，解压后将 `主持计时.app` 拖入 `/Applications`。
 2. **macOS 15+ 首次打开放行**：由于本应用为自签名（未走 Apple 付费公证），拖进 `/Applications` 后在终端运行一次即可放行：
    ```bash
    xattr -cr /Applications/主持计时.app && open /Applications/主持计时.app
@@ -59,23 +58,26 @@
 3. **悬浮窗快捷操作**：
    - `⌃` — 折叠为单行精简条
    - `🎨` — 语言切换、外观风格、不透明度、录屏隐身与顶部停靠
-   - `⚙` — 打开议程定制编辑器（管理场次与子阶段、导入与导出 Markdown）
+   - `⚙` — 打开议程定制编辑器（管理会议、场次与子阶段，导入与导出 Markdown）
 
 ### Markdown 日程格式
 
-每个一级标题 `# 场次名称` 对应一个独立场次（多个场次可直接写在同一个 `.md` 文件里一次导入）：
+使用 `# 会议名称` 与 `## 场次名称` 组织多场次日程（可直接写在同一个 `.md` 文件里一次导入，也向下兼容仅使用 `# 场次名称` 的格式）：
 
 ```markdown
-# 产品评审会 · 线上示例
-> 09:30–10:30 · 4 环节 · 汇报 + 问答
+# 产品评审会
+
+## 上午场 · 线上示例
+> 09:30–10:30 · 4 环节 · 汇报 + 点评
+参与人：产品负责人、研发负责人、设计负责人
 备忘录：开场前 1 分钟确认屏幕共享与麦克风正常。
 
-| 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 |
-| --- | --- | --- | --- | --- |
-| 09:30 | 主会场 | 开场与议程同步 | 5m | 各位好，欢迎参加今天的线上评审会，下面先过一遍议程。 |
-| 09:35 | 主会场 | 议题 1：核心方案演示 | 汇报 10m + 问答 10m | 汇报：请先给核心结论再展开细节。<br>问答：欢迎各位开麦或举手提问。 |
-| 09:55 | 主会场 | 议题 2：里程碑与风险对齐 | 汇报 10m + 讨论 10m | 汇报：请重点说明关键依赖与时间节点。 |
-| 10:15 | 主会场 | 行动项确认与总结 | 15m | 最后一起复核结论与责任人，会后纪要同步群里。 |
+| 时间 | 会场 | 环节 | 时长 / 阶段 | 主持词 | 备忘 |
+| --- | --- | --- | --- | --- | --- |
+| 09:30 | 主会场 | 开场与议程同步 | 5m | 各位好，欢迎参加今天的线上评审会，下面先过一遍议程。 | 确认投屏与录音开启 |
+| 09:35 | 主会场 | 议题 1：核心方案演示 | 汇报 10m + 点评 10m | 汇报：请先给核心结论再展开细节。<br>点评：欢迎各位发表点评意见。 | 关注关键性能指标 |
+| 09:55 | 主会场 | 议题 2：里程碑与风险对齐 | 汇报 10m + 点评 10m | 汇报：请重点说明关键依赖与时间节点。<br>点评：请确认责任人与截止时间。 | 明确风险负责人 |
+| 10:15 | 主会场 | 行动项确认与总结 | 15m | 最后一起复核结论与责任人，会后纪要同步群里。 | 会后整理待办清单 |
 ```
 
 ### CLI 与自动化接口
@@ -114,19 +116,17 @@ $MHT dock center             # 悬浮窗顶部居中停靠
 
 ### Key Features
 
-- **Flexible Multi-Stage & Single-Stage Timing**: Set any agenda item as a single countdown or split it into custom sub-phases (e.g., presentation, Q&A, review, transition). Click any stage on the progress bar to jump, with audio alerts and border highlights at every cue.
-- **Live Editable Host Scripts & Action Notes**:
-  - **Host Scripts** switch automatically as you move through items and sub-phases; click inside the HUD to edit on the fly, with instant auto-save per sub-phase.
-  - **Action Notes** sit right below the script for live follow-ups, links, or adjustments, persisted across app restarts.
-  - **Quick Font Sizing** (`A-` / `A+`, `10–22 pt`) directly in the HUD header.
-- **Multi-Session Markdown Import & Round-Trip Export**:
-  - Import one or multiple sessions at once from clipboard or `.md` / `.json` files (split automatically by `# Session Name` H1 headers), with an option to update matching sessions in place.
-  - Export all sessions or the active session back to `.md` (or copy to clipboard) from the Agenda Editor.
-  - Built-in one-click **Agent Conversion Prompt** to turn any spreadsheet, doc, or screenshot into import-ready Markdown using your preferred AI assistant.
+- **4-Level Hierarchy (`Meeting → Session → Item → Stage`)**: Collapsible left meetings sidebar + top breadcrumb switcher to create or switch meetings & sessions cleanly, with a general-purpose `Participants` field.
+- **Non-Interrupting Item Preview + Back to Live**: Click any item in the Agenda Editor to preview its host script and notes in the Floating HUD while the live countdown continues uninterrupted; click **Back to Live** anytime.
+- **Explicit Confirm-Sync + Draggable & Collapsible HUD Split**:
+  - **Host Scripts** and **Item Notes / Actions** map 1:1 to each item/stage with unlimited long-text scrolling and an explicit **Confirm Sync** action across HUD and Editor;
+  - Drag the vertical split handle inside the HUD to resize Script vs. Notes (double-click to reset) or collapse/expand either pane independently, plus `A-` / `A+` (`10–22 pt`) quick font sizing.
+- **4-Level Markdown Import & Round-Trip Export**:
+  - Supports `# Meeting` + `## Session` hierarchy (backward-compatible with `# Session`) and an optional `Notes` column;
+  - Built-in one-click **Agent Conversion Prompt** to turn any spreadsheet, doc, or screenshot into import-ready Markdown.
 - **Built for Screen Sharing**:
-  - **Stealth Mode** (`NSWindow.sharingType = .none`) hides the HUD from Zoom, Teams, Feishu, Tencent Meeting, and screen recordings.
-  - **Bilingual UI (English / Chinese)**: Automatically follows your macOS system language, or switch live between `English` and `中文` in the Appearance popover or Editor sidebar.
-  - **Liquid Glass HUD**: Adjustable opacity (`15%–100%`), 4 glass themes, compact single-line bar, top left/center/right docking, and `1x / 5x / 10x` rehearsal mode.
+  - **Stealth Mode** (`NSWindow.sharingType = .none`) hides the HUD from Zoom, Teams, Feishu, Tencent Meeting, and screen recordings;
+  - **Bilingual UI (English / Chinese)** + **Liquid Glass HUD** (`15%–100%` opacity, 4 glass themes, compact single-line bar, top docking, and `1x / 5x / 10x` rehearsal mode).
 
 ### Agenda Editor
 
@@ -136,7 +136,7 @@ $MHT dock center             # 悬浮窗顶部居中停靠
 
 ### Quick Start
 
-1. Download `主持计时_v2.2.0.zip` from [Releases](https://github.com/topbandmarketing/meeting-host-timer/releases/latest), unzip, and drag `主持计时.app` into `/Applications`.
+1. Download `主持计时_v2.3.0.zip` from [Releases](https://github.com/topbandmarketing/meeting-host-timer/releases/latest), unzip, and drag `主持计时.app` into `/Applications`.
 2. **First Launch on macOS 15+ (Ad-hoc Signed)**: Because this build is self-signed (not notarized with a paid Apple Developer ID), run once in Terminal after moving it to `/Applications`:
    ```bash
    xattr -cr /Applications/主持计时.app && open /Applications/主持计时.app
@@ -144,23 +144,26 @@ $MHT dock center             # 悬浮窗顶部居中停靠
 3. **HUD Controls**:
    - `⌃` — Collapse to a compact single-line bar
    - `🎨` — Language switcher, appearance, opacity, stealth mode, and top docking
-   - `⚙` — Open the Agenda Editor (edit sessions/stages, import & export Markdown)
+   - `⚙` — Open the Agenda Editor (manage meetings/sessions/stages, import & export Markdown)
 
 ### Markdown Format
 
-Each `# Session Name` starts an independent session (multiple sessions can be placed in a single `.md` file):
+Use `# Meeting Name` and `## Session Name` to group multiple sessions under one meeting (also backward-compatible with `# Session Name` only):
 
 ```markdown
-# Product Review · Online Demo
+# Product Review
+
+## Morning · Online Demo
 > 09:30–10:30 · 4 items · Presentation + Q&A
+Participants: Product Lead, Eng Lead, Design Lead
 Memo: Check screen sharing and mic 1 minute before start.
 
-| Time | Room | Topic | Duration / Stages | Host Script |
-| --- | --- | --- | --- | --- |
-| 09:30 | Main | Opening & Agenda | 5m | Welcome everyone, let's walk through today's agenda. |
-| 09:35 | Main | Topic 1: Solution Demo | Presentation 10m + Q&A 10m | Presentation: Start with the core conclusion.<br>Q&A: Open for questions and feedback. |
-| 09:55 | Main | Topic 2: Milestones & Risks | Presentation 10m + Discussion 10m | Presentation: Focus on key dependencies and dates. |
-| 10:15 | Main | Action Items & Wrap-up | 15m | Let's confirm owners and next steps before closing. |
+| Time | Room | Topic | Duration / Stages | Host Script | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 09:30 | Main | Opening & Agenda | 5m | Welcome everyone, let's walk through today's agenda. | Check slides & audio |
+| 09:35 | Main | Topic 1: Solution Demo | Presentation 10m + Q&A 10m | Presentation: Start with the core conclusion.<br>Q&A: Open for questions and feedback. | Track key metrics |
+| 09:55 | Main | Topic 2: Milestones & Risks | Presentation 10m + Discussion 10m | Presentation: Focus on key dependencies and dates. | Confirm risk owners |
+| 10:15 | Main | Action Items & Wrap-up | 15m | Let's confirm owners and next steps before closing. | Share follow-up notes |
 ```
 
 ### CLI & Automation
