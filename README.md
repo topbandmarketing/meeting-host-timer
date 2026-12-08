@@ -9,7 +9,7 @@
 ![Universal Binary](https://img.shields.io/badge/Arch-arm64%20%2B%20x86__64-059669)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-Native-F05138?logo=swift&logoColor=white)
 ![Bilingual](https://img.shields.io/badge/UI-中文%20%2F%20English-8B5CF6)
-![Release](https://img.shields.io/badge/Release-v2.3.0-6366F1)
+[![Release](https://img.shields.io/github/v/release/topbandmarketing/meeting-host-timer?color=6366F1&label=Release)](https://github.com/topbandmarketing/meeting-host-timer/releases/latest)
 
 [简体中文](#简体中文) · [English](#english) · [下载 v2.3.0 / Download](https://github.com/topbandmarketing/meeting-host-timer/releases/latest)
 
